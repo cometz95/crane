@@ -41,6 +41,7 @@ from photochem_utils import (
     interp_pl_to_atm_grid,
     run_photochem_onestep_andplot,
     update_p_dens,
+    update_photochem_all,
 )
 from crane_yaml_loader import initialize_from_config
 
@@ -440,7 +441,7 @@ if __name__ == "__main__":
             post_amd_layers,
             post_dTdt_latent,
             rh_condensates,
-            pressure_dilution_factor,
+            post_pressure_dilution_factor,
             _,
             post_latent_energy,
         ) = do_convective_adjustment(
@@ -461,7 +462,7 @@ if __name__ == "__main__":
             main_condensate_properties,
             atm_before_post_adjustment,
             params["harp_species_dict"],
-            pressure_dilution_factor,
+            None,  # Photochem already applied the pre-chemistry dilution.
             cp_model_list,
             species_mol_weights,
         )
@@ -483,7 +484,7 @@ if __name__ == "__main__":
         (
             surface_ice_reservoirs,
             _,
-            pressure_dilution_factor,
+            post_pressure_dilution_factor,
             _,
             post_surface_energy,
         ) = calc_surface_balance_pre_pchem(
@@ -502,7 +503,7 @@ if __name__ == "__main__":
             params["Tmin"],
             params["Tmax"],
             params["harp_species_dict"],
-            pressure_dilution_factor,
+            post_pressure_dilution_factor,
         )
         add_surface_energy_diagnostics(
             surface_energy_diagnostics,
@@ -540,6 +541,20 @@ if __name__ == "__main__":
         cond_loss, cond_production = interp_pl_to_atm_grid(atm['alt'], photo_alt_grid, cond_loss, cond_production)
         cond_net = ((cond_production - cond_loss) * atm['dz'].detach().cpu().numpy()).sum()
         surface_fluxes = calc_surface_fluxes(atm, photo_intermediate_filename, options.grav, options.mean_mol_weight, aerosols_list, aero_condensed_densities, aero_species_dry_vdeps)
+
+        # Store corrected trace species with the state used for restart.
+        if torch.any(post_pressure_dilution_factor != 1.0):
+            update_photochem_all(
+                photo_intermediate_filename,
+                atm,
+                x_atm_all,
+                photo_settings_yaml_filename,
+                photochem_rxn_file,
+                params["pchem_sun_spectrum_file"],
+                post_pressure_dilution_factor,
+                params["pchem_species_dict"],
+                params["harp_species_dict"],
+            )
 
         # Report relative humidity for the final state saved this timestep.
         rh_condensates = [
