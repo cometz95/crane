@@ -333,6 +333,20 @@ def close_bulk_condensate_boundary(pc, bulk_condensate_key):
     pc.wrk.usol = state
 
 
+def photochem_openmp_threads(threads):
+    """Limit native OpenMP threads during the chemistry integration."""
+    if threads == 1:
+        return contextlib.nullcontext()
+    try:
+        from threadpoolctl import threadpool_limits
+    except ImportError as exc:
+        raise RuntimeError("runtime.photochem_threads above 1 requires threadpoolctl") from exc
+
+    # Photochem can share an OpenMP runtime with PyTorch, whose thread
+    # setting overrides OMP_NUM_THREADS. Restore that setting after evolve.
+    return threadpool_limits(limits=threads, user_api="openmp")
+
+
 def run_photochem_onestep_andplot(
     x_atm_all,
     options,
@@ -353,6 +367,8 @@ def run_photochem_onestep_andplot(
     harp_keys,
     amars_condensate_keys,
     bulk_condensate_key,
+    *,
+    photochem_threads=1,
 ):
     profile_dir = os.path.dirname(os.path.abspath(photo_intermediate_filename))
     with tempfile.TemporaryDirectory(dir=profile_dir) as work_dir:
@@ -394,7 +410,7 @@ def run_photochem_onestep_andplot(
         close_bulk_condensate_boundary(pc, bulk_condensate_key)
 
         surface_fluxes_before, _ = pc.gas_fluxes()
-        with suppress_fortran_output():
+        with photochem_openmp_threads(photochem_threads), suppress_fortran_output():
             success = pc.evolve(
                 photo_binary_filename, 0.0, pc.wrk.usol,
                 np.array([dt_photo]), overwrite=True,

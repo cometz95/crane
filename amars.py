@@ -384,6 +384,7 @@ if __name__ == "__main__":
             params["harp_species_dict"],
             all_harp_condensate_keys,
             params["bulk_condensate_key"],
+            photochem_threads=params["photochem_threads"],
         )
         dxdt_dict = calc_dxdt(
             photo_dens,

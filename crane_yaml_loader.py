@@ -67,6 +67,9 @@ def initialize_from_config(config_path):
 
     # === Runtime settings ===
     runtime = config["runtime"]
+    photochem_threads = runtime.get("photochem_threads", 1)
+    if type(photochem_threads) is not int or photochem_threads < 1:
+        raise ValueError("runtime.photochem_threads must be a positive integer")
     do_plot = runtime["do_plot"]
     outdir_name = runtime["outdir_name"]
     dt_dyn_init = runtime["dt_dyn_init"]
@@ -149,6 +152,7 @@ def initialize_from_config(config_path):
         "do_plot": do_plot,
         "outdir_name": outdir_name,
         "dt_dyn_init": dt_dyn_init,
+        "photochem_threads": photochem_threads,
         "t_lim": t_lim,
         "writeout_step": writeout_step,
         "dyn_timestep_safety_factor": dyn_timestep_safety_factor,

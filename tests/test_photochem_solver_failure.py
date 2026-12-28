@@ -13,6 +13,28 @@ except ImportError:
 
 @unittest.skipIf(photochem_utils is None, "AMARS photochemistry dependencies are not installed")
 class PhotochemSolverFailureTests(unittest.TestCase):
+    def test_openmp_limit_is_restored_on_solver_error(self):
+        try:
+            from threadpoolctl import threadpool_info
+        except ImportError:
+            self.skipTest("threadpoolctl is not installed")
+
+        def openmp_threads():
+            return {
+                pool["filepath"]: pool["num_threads"]
+                for pool in threadpool_info()
+                if pool["user_api"] == "openmp"
+            }
+
+        original = openmp_threads()
+        if not original:
+            self.skipTest("No native OpenMP runtime is loaded")
+        with self.assertRaisesRegex(RuntimeError, "solver error"):
+            with photochem_utils.photochem_openmp_threads(2):
+                self.assertEqual(openmp_threads(), dict.fromkeys(original, 2))
+                raise RuntimeError("solver error")
+        self.assertEqual(openmp_threads(), original)
+
     def test_failed_evolve_stops_before_reading_or_replacing_state(self):
         profile = (
             "alt press temp den CO2 OH\n"
