@@ -1,3 +1,4 @@
+import math
 import os
 import yaml
 from ruamel.yaml import YAML
@@ -67,6 +68,16 @@ def initialize_from_config(config_path):
 
     # === Runtime settings ===
     runtime = config["runtime"]
+    upper_relaxation_layers = runtime.get("upper_relaxation_layers", 0)
+    if type(upper_relaxation_layers) is not int or not 0 <= upper_relaxation_layers < options.nlyr:
+        raise ValueError("runtime.upper_relaxation_layers must be a nonnegative integer smaller than the grid layer count")
+    configured_factor = runtime.get("upper_relaxation_factor", 1.0)
+    try:
+        upper_relaxation_factor = float(configured_factor)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("runtime.upper_relaxation_factor must be a finite number at least 1") from exc
+    if isinstance(configured_factor, bool) or not math.isfinite(upper_relaxation_factor) or upper_relaxation_factor < 1:
+        raise ValueError("runtime.upper_relaxation_factor must be a finite number at least 1")
     photochem_threads = runtime.get("photochem_threads", 1)
     if type(photochem_threads) is not int or photochem_threads < 1:
         raise ValueError("runtime.photochem_threads must be a positive integer")
@@ -152,6 +163,8 @@ def initialize_from_config(config_path):
         "do_plot": do_plot,
         "outdir_name": outdir_name,
         "dt_dyn_init": dt_dyn_init,
+        "upper_relaxation_layers": upper_relaxation_layers,
+        "upper_relaxation_factor": upper_relaxation_factor,
         "photochem_threads": photochem_threads,
         "t_lim": t_lim,
         "writeout_step": writeout_step,

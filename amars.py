@@ -81,6 +81,8 @@ if __name__ == "__main__":
     case_name = params['case_name']
     options = params['options']
     load_from_checkpoint = params['load_from_checkpoint']
+    upper_relaxation_layers = params["upper_relaxation_layers"]
+    upper_relaxation_factor = params["upper_relaxation_factor"]
 
     #surface pressures of gasses must be modified directly in settings.yaml, essentially choosing their surface inventories
     photo_settings_yaml_filename = os.path.join(rundir, params['photo_settings_yaml_filename'])
@@ -280,6 +282,9 @@ if __name__ == "__main__":
             shared,
             options.cSurf_dry,
         )
+        if upper_relaxation_layers and upper_relaxation_factor > 1:
+            # Slow the upper-layer response before selecting the dynamics step.
+            dTdt_atm[..., -upper_relaxation_layers:] /= upper_relaxation_factor
         dt_dyn = calc_dyn_tempstep(
             bc["btemp"],
             dTdt_surf,
