@@ -1,6 +1,7 @@
 import os
 import yaml
 from ruamel.yaml import YAML
+import shutil
 
 from amars_rt import RadiationModelOptions
 from crane_functions import compute_molecules_per_particle, make_radius_dict, load_particle_info
@@ -34,6 +35,9 @@ def initialize_from_config(config_path):
     gen_new_init_atm = atmset['gen_new_init_atm']
     pchem_start_file = atmset['pchem_start_file']
     pchem_nlyr = atmset["pchem_nlyr"]
+    pchem_k_cond = atmset["pchem_k_cond"]
+    pchem_k_evap = atmset["pchem_k_evap"]
+    pchem_smooth_factor = atmset["pchem_smooth_factor"]
 
     condition_1 = gen_new_init_atm and (pchem_start_file == "")
     condition_2 = (not gen_new_init_atm) and (pchem_start_file != "")
@@ -42,7 +46,7 @@ def initialize_from_config(config_path):
         "when gen_new_init_atm is True, pchem_start_file must be a blank string. when gen_new_init_atm is false, you must provide the startfile for photochem"
     )
 
-    lower_init_lapserate = (options.grav / options.cv) * 1000
+    lower_init_lapserate = (options.grav / options.cp) * 1000
 
     # === CIA temp grid ===
     Tref = config["cia_tempgrid"]["Tref"]
@@ -70,9 +74,10 @@ def initialize_from_config(config_path):
     writeout_step = runtime["writeout_step"]
     merge_step = runtime["merge_step"]
     dyn_timestep_safety_factor = runtime["dyn_timestep_safety_factor"]
-    rundir = runtime['rundir']
+    rundir = ''
     running_batches_from_template = runtime['running_batches_from_template']
     opacity_dir_name = runtime['opacity_dir_name']
+    load_from_checkpoint = runtime['load_from_checkpoint']
 
     # === Species ===
     species = config["species"]
@@ -81,6 +86,11 @@ def initialize_from_config(config_path):
     condensate_harp_key = species["condensate_harp_key"]
     condensate_name = species["condensate_name"]
     bulk_condensate_key = species["bulk_condensate_key"]
+    bulk_condensate_lowerbound = None
+    if bulk_condensate_key != '':
+        bulk_condensate_lowerbound = (
+            config["photochem_surface_pressures"][bulk_condensate_key] / 10
+        )  # convert dyn cm^-2 to Pa
 
     # === Chemical switching ===
     chem = config["chemical_switching"]
@@ -109,6 +119,17 @@ def initialize_from_config(config_path):
     H2mr = float(config["photochem_surface_pressures"]['H2'])/float(config["photochem_surface_pressures"]['CO2'])
 
     update_pchem_nlyr(os.path.join(rundir, photo_settings_yaml_filename), pchem_nlyr)
+
+    if do_switching_pchem_bc:
+        old_file = config["chemical_switching"]["photo_settings_yaml_filenames"][0]
+        new_file = config["chemical_switching"]["photo_settings_yaml_filenames"][1]
+        shutil.copy2(old_file, new_file)
+
+        for key in config["photochem_surface_fluxes"].keys():
+            config["photochem_surface_fluxes"][key] = "1.0e+1"
+
+        update_boundary_conditions(new_file, config["photochem_surface_pressures"], config["photochem_surface_fluxes"])
+
 
     return {
         "case_name": case_name,
@@ -147,7 +168,7 @@ def initialize_from_config(config_path):
         "rh_condensation": rh_condensation,
         "Tmin": Tmin,
         "Tmax": Tmax,
-        "rundir": rundir,
+        "rundir": config["runtime"]["rundir"],
         "gen_new_init_atm": gen_new_init_atm,
         "pchem_start_file": pchem_start_file,
         "pchem_sun_spectrum_file": pchem_sun_spectrum_file,
@@ -158,7 +179,12 @@ def initialize_from_config(config_path):
         "out_filename": out_filename,
         "merge_step": merge_step,
         "bulk_condensate_key": bulk_condensate_key,
-        "pchem_nlyr": pchem_nlyr
+        "pchem_nlyr": pchem_nlyr,
+        "load_from_checkpoint": load_from_checkpoint,
+        "bulk_condensate_lowerbound": bulk_condensate_lowerbound,
+        "pchem_k_cond": pchem_k_cond,
+        "pchem_k_evap": pchem_k_evap,
+        "pchem_smooth_factor": pchem_smooth_factor
     }
 
 from ruamel.yaml import YAML
@@ -218,7 +244,8 @@ def apply_rh_cond_to_settings(rh_cond_val, settings_yaml_path, bulk_condensate_k
 
 def apply_dir_to_opacities_yaml(opacity_dir_name, yaml_path):
     """
-    Prefixes the opacity_dir_name to each data filename in the opacities section of the YAML file.
+    Prefixes the opacity_dir_name to .pt files and /tmp/cometz_scripts/ to .nc files
+    in the opacities section of the YAML file.
     """
     yaml = YAML()
     yaml.preserve_quotes = True
@@ -227,18 +254,32 @@ def apply_dir_to_opacities_yaml(opacity_dir_name, yaml_path):
     with open(yaml_path, "r") as f:
         data = yaml.load(f)
 
-
     from ruamel.yaml.comments import CommentedSeq
     opacities = data.get("opacities", {})
+    
     for opacity_name, opacity_info in opacities.items():
         if "data" in opacity_info and isinstance(opacity_info["data"], list):
             new_data = CommentedSeq()
             for fname in opacity_info["data"]:
-                # Only add opacity_dir_name if not already present
-                if not fname.startswith(f"{opacity_dir_name}/"):
-                    new_data.append(f"{opacity_dir_name}/" + fname)
+                
+                # Handle .pt files (Original logic)
+                if fname.endswith(".pt"):
+                    if not fname.startswith(f"{opacity_dir_name}/"):
+                        new_data.append(f"{opacity_dir_name}/" + fname)
+                    else:
+                        new_data.append(fname)
+                        
+                # Handle .nc files (New logic)
+                elif fname.endswith(".nc"):
+                    if not fname.startswith("/tmp/cometz_scripts/"):
+                        new_data.append("/tmp/cometz_scripts/" + fname)
+                    else:
+                        new_data.append(fname)
+                        
+                # Fallback: if it's neither, append it unchanged
                 else:
                     new_data.append(fname)
+                    
             new_data.fa.set_flow_style()
             opacity_info["data"] = new_data
 

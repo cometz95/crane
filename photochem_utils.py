@@ -262,16 +262,116 @@ def config_x_atm_from_photochem(atm, photo_intermediate_filename, pchem_species_
             # Save the interpolated values to atm[harp_key]
             atm[harp_key] = torch.tensor(interpolated_values).unsqueeze(0)
 
-def run_photochem_onestep_andplot(x_atm_all, options, photo_binary_filename, photo_intermediate_filename, atm, dt_photo, do_plot, photo_settings_yaml_filename, photochem_rxn_file, cond_pchem_name, pchem_sun_spectrum_file):
-    update_photochem_all(photo_intermediate_filename, atm, x_atm_all, photo_settings_yaml_filename, photochem_rxn_file)
+
+
+
+
+def configure_particle_condensation(
+    pc,
+    pchem_k_cond,
+    pchem_k_evap,
+    pchem_smooth_factor,
+    amars_condensate_keys,
+):
+    """Give AMARS exclusive control of its configured condensates."""
+    amars_particles = {
+        harp_key.removeprefix("x") + "aer"
+        for harp_key in amars_condensate_keys
+    }
+    particle_names = list(pc.dat.species_names[:pc.dat.np])
+
+    missing_particles = amars_particles.difference(particle_names)
+    if missing_particles:
+        missing = ", ".join(sorted(missing_particles))
+        raise ValueError(
+            f"AMARS condensates have no matching Photochem particles: {missing}"
+        )
+
+    for particle_name, params in zip(particle_names, pc.var.cond_params):
+        params.smooth_factor = pchem_smooth_factor
+        if particle_name in amars_particles:
+            params.k_cond = 0.0
+            params.k_evap = 0.0
+        else:
+            params.k_cond = pchem_k_cond
+            params.k_evap = pchem_k_evap
+
+
+def clear_bulk_particle_from_initial_state(x_atm_all, bulk_condensate_key):
+    """Remove the particle phase that AMARS does not evolve."""
+    if not bulk_condensate_key:
+        return
+
+    particle = bulk_condensate_key.removeprefix("x") + "aer"
+    if particle not in x_atm_all:
+        raise KeyError(f"Photochem state is missing bulk particle {particle}")
+    x_atm_all[particle] = torch.zeros_like(x_atm_all[particle])
+
+
+def close_bulk_condensate_boundary(pc, bulk_condensate_key):
+    """Let AMARS, rather than a fixed-pressure boundary, move bulk mass."""
+    if not bulk_condensate_key:
+        return
+
+    species = bulk_condensate_key.removeprefix("x")
+    species_names = list(pc.dat.species_names[:pc.dat.nq])
+    if species not in species_names:
+        raise ValueError(
+            f"Bulk condensate {species} is not an evolved Photochem species"
+        )
+
+    species_index = species_names.index(species)
+    input_bottom_density = pc.var.usol_init[species_index, 0]
+
+    # Photochem applies a pressure boundary while constructing the model,
+    # overwriting the input bottom cell. Restore that cell before changing the
+    # boundary so this handoff neither creates nor removes bulk condensate.
+    pc.set_lower_bc(species, "flux", flux=0.0)
+    state = pc.wrk.usol.copy()
+    state[species_index, 0] = input_bottom_density
+    pc.wrk.usol = state
+
+
+def run_photochem_onestep_andplot(
+    x_atm_all,
+    options,
+    photo_binary_filename,
+    photo_intermediate_filename,
+    atm,
+    dt_photo,
+    do_plot,
+    photo_settings_yaml_filename,
+    photochem_rxn_file,
+    cond_pchem_name,
+    pchem_sun_spectrum_file,
+    pchem_k_cond,
+    pchem_k_evap,
+    pchem_smooth_factor,
+    pressure_dilution_factor,
+    photo_keys,
+    harp_keys,
+    amars_condensate_keys,
+    bulk_condensate_key,
+):
+    update_photochem_all(
+        photo_intermediate_filename,
+        atm,
+        x_atm_all,
+        photo_settings_yaml_filename,
+        photochem_rxn_file,
+        pchem_sun_spectrum_file,
+        pressure_dilution_factor,
+        photo_keys,
+        harp_keys,
+    )
     photo_atm_data = load_atmosphere_file(photo_intermediate_filename)
     photo_alt_grid = photo_atm_data["alt"]
 
     pc = EvoAtmosphere(
-    photochem_rxn_file,
-    photo_settings_yaml_filename,
-    pchem_sun_spectrum_file,
-    photo_intermediate_filename
+        photochem_rxn_file,
+        photo_settings_yaml_filename,
+        pchem_sun_spectrum_file,
+        photo_intermediate_filename,
     )
 
     pc.var.verbose = 1
@@ -279,16 +379,29 @@ def run_photochem_onestep_andplot(x_atm_all, options, photo_binary_filename, pho
     pc.var.autodiff = True
     pc.var.upwind_molec_diff = True
 
-    # Change particle free params
-    for i in range(pc.dat.np):
-        pc.var.cond_params[i].smooth_factor = 10 # Bigger numbers help integration converge.
-        pc.var.cond_params[i].k_evap = 0 # Evaporation rate constant
-        pc.var.cond_params[i].k_cond = 10000 # Condensation rate constant
+    configure_particle_condensation(
+        pc,
+        pchem_k_cond,
+        pchem_k_evap,
+        pchem_smooth_factor,
+        amars_condensate_keys,
+    )
+    close_bulk_condensate_boundary(pc, bulk_condensate_key)
+
+    surface_fluxes_before, _ = pc.gas_fluxes()
 
     tstart = 0.0
     #evolve the atmosphere by dt_photo seconds
     with suppress_fortran_output():
         pc.evolve(photo_binary_filename, tstart, pc.wrk.usol, np.array([dt_photo]), overwrite=True)
+    surface_fluxes_after, _ = pc.gas_fluxes()
+    surface_fluxes = {
+        species: 0.5 * (
+            surface_fluxes_before.get(species, 0.0)
+            + surface_fluxes_after.get(species, 0.0)
+        )
+        for species in surface_fluxes_before.keys() | surface_fluxes_after.keys()
+    }
 
     if do_plot:
         #plot_chem_each_timestep_pressure(pc, options)
@@ -298,13 +411,49 @@ def run_photochem_onestep_andplot(x_atm_all, options, photo_binary_filename, pho
     #need to modify the enclosing function argument to pass fig and axs before using the below rh plotter
     #plot_rh_each_timestep(pc, fig, axs)
 
+    #right now we do not clip because this would cause major mass conservation issues, better to just let the model crash
+    #clip the photochem values to keep them within bounds
+    '''
+    if np.any(pc.wrk.usol < 0):
+        print("WARNING: Negative mixing ratios detected! Clipping it to 1.0e-100, which violates conservation of mass. You should be very cautious about trusting the results of this run...")
+    
+        # Get arrays of indices for species and layers where usol is negative
+        species_indices, layer_indices = np.where(pc.wrk.usol < 0)
+    
+        for sp_idx, lay_idx in zip(species_indices, layer_indices):
+            sp_name = pc.dat.species_names[sp_idx]
+            p_val = pc.wrk.pressure[lay_idx]
+        
+            missing_usol = abs(pc.wrk.usol[sp_idx, lay_idx])
+            pp_needed = missing_usol * p_val
+        
+            print(f"Species {sp_name}, Layer {lay_idx}: usol = {pc.wrk.usol[sp_idx, lay_idx]:.2e}, Partial Pressure artificially added: {pp_needed:.2e}")
+    '''
+    #pc.wrk.usol = np.maximum(pc.wrk.usol, 1.0e-100)
+    
     pc.out2atmosphere_txt(photo_intermediate_filename,overwrite=True)
 
     pl_cond = pc.production_and_loss(cond_pchem_name, pc.wrk.usol)
     cond_production = pl_cond.production.sum(axis=1)
     cond_loss = pl_cond.loss.sum(axis=1)
 
-    return photo_alt_grid, cond_loss, cond_production
+    #updating atm pressure to match what photochem calculates
+    p_pchem = pc.wrk.pressure
+    dens_pchem = pc.wrk.density
+    new_p_on_atm = np.interp(atm['alt'].squeeze().numpy()/1000,
+        photo_alt_grid,
+        p_pchem
+    )
+    atm['pres'] = torch.tensor(new_p_on_atm.copy()).unsqueeze(0)/10
+
+    return (
+        photo_alt_grid,
+        cond_loss,
+        cond_production,
+        dens_pchem,
+        atm,
+        surface_fluxes,
+    )
 
 #only difference is that it does not save
 def run_photochem_init(x_atm_all, options, photo_binary_filename, photo_intermediate_filename, atm, dt_photo, do_plot, photo_settings_yaml_filename, photochem_rxn_file, cond_pchem_name):
@@ -366,13 +515,8 @@ def make_atmosphere_z_grid_from_yaml(yaml_path):
 
     # Edges of layers
     z_levels = np.linspace(z_bot, z_top, nlyr + 1)
-    # Layer thicknesses (all equal here)
-    dz_btwn_levels = np.diff(z_levels)
     # Layer center heights
-    z_centers = np.zeros(nlyr)
-    z_centers[0] = dz_btwn_levels[0] / 2
-    for i in range(1, nlyr):
-        z_centers[i] = np.sum(dz_btwn_levels[:i]) + dz_btwn_levels[i] / 2
+    z_centers = 0.5 * (z_levels[:-1] + z_levels[1:])
     return z_centers, z_levels
 
 #ASSUMES ALL SPECIES PASSED IN ARE 0 BESIDES H2O, WHICH IS AT SATURATION AT INITIAL TEMP
@@ -497,55 +641,71 @@ def init_photochem_profiles(photo_intermediate_filename, yaml_path, lapserate_lo
 
     return z_levels
 
-def update_photochem_all(photo_intermediate_filename, new_atm, x_atm_all, photo_settings_yaml_filename, photochem_rxn_file):
-    #need to write pchem zgrid the first time before this is called
+def update_photochem_all(
+    photo_intermediate_filename,
+    new_atm,
+    x_atm_all,
+    photo_settings_yaml_filename,
+    photochem_rxn_file,
+    pchem_sun_spectrum_file,
+    pressure_dilution_factor,
+    photo_keys,
+    harp_keys
+):
+    # need to write pchem zgrid the first time before this is called
     old_chem_atmosphere_data = load_atmosphere_file(photo_intermediate_filename)
 
-    # Interpolate the new radiation atmosphere data to match the number of layers in the photochemical model
-    new_temp = np.interp(
-        old_chem_atmosphere_data["alt"], 
-        new_atm["alt"].squeeze().cpu().numpy()/1e3,  # Convert to 1D array
-        new_atm["temp"].squeeze().cpu().numpy() # Convert to 1D array
-    )
+    def _to_1d_np(arr):
+        if hasattr(arr, "detach"):
+            arr = arr.detach().cpu().numpy()
+        elif hasattr(arr, "cpu"):
+            arr = arr.cpu().numpy()
+        return np.asarray(arr).squeeze()
 
-    
-    updates = {
-        "temp": new_temp
-    }
-    modify_atmospheric_parameters(old_chem_atmosphere_data, updates, output_filepath=photo_intermediate_filename) 
+    old_alt = np.asarray(old_chem_atmosphere_data["alt"]).squeeze()
+    new_alt = _to_1d_np(new_atm["alt"]) / 1e3  # m -> km
 
-    pc = EvoAtmosphere(
-        photochem_rxn_file,
-        photo_settings_yaml_filename,
-        'Sun_3.5Ga.txt',
-        photo_intermediate_filename
-    )
+    new_temp_src = _to_1d_np(new_atm["temp"])
+    new_pres_src = _to_1d_np(new_atm["pres"])
+    dilution_src = _to_1d_np(pressure_dilution_factor)
 
-    '''
-    p_pchem = pc.wrk.pressure
-    dens_hydro = pc.wrk.pressure/(new_temp * kb_cgs)
+    # Interpolate model state onto the photochem grid
+    new_temp = np.interp(old_alt, new_alt, new_temp_src)
+    new_pres = np.interp(old_alt, new_alt, new_pres_src)
+    new_dilution = np.interp(old_alt, new_alt, dilution_src)
 
+    # Number density in #/cm^3 from ideal gas law
+    k_B = 1.380649e-23  # J/K
+    new_den = (new_pres / (k_B * new_temp)) / 1.0e6
 
     updates = {
         "temp": new_temp,
-        "den": dens_hydro,
-        "press": p_pchem
+        "den": new_den,
     }
 
-    # Directly update all species in x_atm_all (no interpolation needed)
+
+    for photo_key, harp_key in zip(photo_keys, harp_keys):
+        if harp_key in new_atm and photo_key in x_atm_all:
+            interpolated_values = np.interp(
+                old_alt,
+                new_alt,
+                _to_1d_np(new_atm[harp_key]),
+            )
+            x_atm_all[photo_key] = torch.tensor(interpolated_values).unsqueeze(0)
+            updates[photo_key] = _to_1d_np(x_atm_all[photo_key])
+
+    mapped_photo_keys = set(photo_keys)
+    for key in [k for k in x_atm_all if k not in mapped_photo_keys]:
+        x_atm_all[key] = x_atm_all[key] * new_dilution #only dilute the trace species not in atm, which have not been diluted yet
+
     for key in x_atm_all:
-        # Ensure the key exists in the old atmosphere data and the lengths match
-        if key in old_chem_atmosphere_data:
-            values = x_atm_all[key].squeeze().cpu().numpy()
-            if len(values) == len(old_chem_atmosphere_data["press"]):
-                updates[key] = values
-            else:
-                print(f"Warning: Length mismatch for {key}, skipping update.")
+        updates[key] = _to_1d_np(x_atm_all[key])
 
-    modify_atmospheric_parameters(old_chem_atmosphere_data, updates, output_filepath=photo_intermediate_filename) 
-    '''
-
-    pc.out2atmosphere_txt(photo_intermediate_filename,overwrite=True)
+    modify_atmospheric_parameters(
+        old_chem_atmosphere_data,
+        updates,
+        output_filepath=photo_intermediate_filename
+    )
 
 def calc_dxdt(photo_den, photo_binary_filename, photo_intermediate_filename, dt_photo):
     """
@@ -671,16 +831,16 @@ def calc_altitude_profile(pres, temp, options):
 
     return altitude_profile
 
-def calc_potential_temperature(temperature, pressure, options, cv_on_pchem_alt, mol_weight_on_pchem_alt):
+def calc_potential_temperature(temperature, pressure, options, cp_on_pchem_alt, mol_weight_on_pchem_alt):
     Rd = constants.Rgas / mol_weight_on_pchem_alt
     p0 = pressure[0]
-    theta = temperature * (p0 / pressure) ** (Rd / cv_on_pchem_alt)
+    theta = temperature * (p0 / pressure) ** (Rd / cp_on_pchem_alt)
     return theta
 
 '''
 def calc_brunt_vaisala_frequency(temperature, pressure, options):
     g = options.grav
-    theta = calc_potential_temperature(temperature, pressure, options, cv_on_pchem_alt)
+    theta = calc_potential_temperature(temperature, pressure, options, cp_on_pchem_alt)
     Rd = constants.Rgas / options.mean_mol_weight
     
     pressure_t = torch.tensor(pressure, dtype=torch.float64).unsqueeze(0)
@@ -703,12 +863,12 @@ def calc_brunt_vaisala_frequency_alt(temperature, photo_info, options, atm_alt):
     alt = torch.tensor(photo_info["alt"])
     dz_layers = (alt[1:] - alt[:-1])*1000
 
-    cv_np = options.cv[0,:].detach().cpu().numpy()
+    cp_np = options.cp[0,:].detach().cpu().numpy()
     mw_np = options.mean_mol_weight[0,:].detach().cpu().numpy()
 
-    cv_on_pchem_alt = np.interp(alt,
+    cp_on_pchem_alt = np.interp(alt,
                                 atm_alt.detach().cpu().numpy()/1000,
-                                cv_np
+                                cp_np
                                 )
     
     mol_weight_on_pchem_alt = np.interp(alt,
@@ -716,7 +876,7 @@ def calc_brunt_vaisala_frequency_alt(temperature, photo_info, options, atm_alt):
                                 mw_np
                                 )
 
-    theta = calc_potential_temperature(photo_info["temp"], pressure, options, cv_on_pchem_alt, mol_weight_on_pchem_alt)
+    theta = calc_potential_temperature(photo_info["temp"], pressure, options, cp_on_pchem_alt, mol_weight_on_pchem_alt)
 
     l2l = Layer2LevelOptions(order=k2ndOrder)
     dz = layer2level_1var(dz_layers, l2l)
@@ -727,6 +887,7 @@ def calc_brunt_vaisala_frequency_alt(temperature, photo_info, options, atm_alt):
     N2 = (g / theta) * dtheta / dz
     return N2
 
+'''
 def plot_atmosphere_file(filepath, plot_outname, options):
     # Load data
     atmo_data = load_atmosphere_file(filepath)
@@ -798,7 +959,7 @@ def plot_atmosphere_file(filepath, plot_outname, options):
 
     fig.tight_layout()
     plt.savefig(plot_outname, dpi=150, bbox_inches='tight')
-
+'''
 #useful for debugging, believe it or not
 def test_whats_going_on(photo_binary_filename, photo_keys):
     sol = evo_read_evolve_output(photo_binary_filename)
@@ -815,16 +976,27 @@ def test_whats_going_on(photo_binary_filename, photo_keys):
         updates_photo[key] = usol_values
         print(f"{key}: {usol_values}")
 
-def update_p_dens(photo_intermediate_filename, photo_settings_yaml_filename, atm, x_atm_all, photochem_rxn_file):
+def update_p_dens(
+    photo_intermediate_filename,
+    photo_settings_yaml_filename,
+    atm,
+    x_atm_all,
+    photochem_rxn_file,
+    pchem_sun_spectrum_file,
+    photo_keys,
+    harp_keys,
+    bulk_condensate_key,
+):
 
-    update_photochem_all(photo_intermediate_filename, atm, x_atm_all, photo_settings_yaml_filename, photochem_rxn_file)
+    update_photochem_all(photo_intermediate_filename, atm, x_atm_all, photo_settings_yaml_filename, photochem_rxn_file, pchem_sun_spectrum_file, torch.ones_like(atm["pres"]), photo_keys, harp_keys)
 
     pc = EvoAtmosphere(
         photochem_rxn_file,
         photo_settings_yaml_filename,
-        'Sun_3.5Ga.txt',
+        pchem_sun_spectrum_file,
         photo_intermediate_filename
     )
+    close_bulk_condensate_boundary(pc, bulk_condensate_key)
 
     p_pchem = pc.wrk.pressure
     #dens_hydro = pc.wrk.pressure/(pc.var.temperature * kb_cgs)
@@ -845,16 +1017,23 @@ def update_p_dens(photo_intermediate_filename, photo_settings_yaml_filename, atm
 
     atm['pres'] = torch.tensor(new_p_on_atm.copy()).unsqueeze(0)/10
 
-    '''
-    updates = {
-        "den": dens_hydro,
-        "press": p_pchem
-    }
-
-    modify_atmospheric_parameters(photo_atm_data, updates, output_filepath=photo_intermediate_filename) 
-    '''
-
     pc.out2atmosphere_txt(photo_intermediate_filename,overwrite=True)
+    normalized_state = load_atmosphere_file(photo_intermediate_filename)
+
+    for key in x_atm_all:
+        if key in normalized_state:
+            x_atm_all[key] = torch.tensor(
+                normalized_state[key], dtype=torch.float64
+            ).unsqueeze(0)
+
+    for photo_key, harp_key in zip(photo_keys, harp_keys):
+        atm[harp_key] = torch.tensor(
+            np.interp(
+                atm["alt"].squeeze().numpy() / 1.0e3,
+                normalized_state["alt"],
+                normalized_state[photo_key],
+            )
+        ).unsqueeze(0)
     
     return atm, new_dens_on_atm, dens_hydro, p_pchem
 

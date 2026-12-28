@@ -35,17 +35,17 @@ kExtrapolate = 0
 kConstant = 1
 
 class RadiationModelOptions:
-    def __init__(self, ncol, nlyr, nstr, grav, mean_mol_weight, cv, aerosol_scale_factors, cSurf, kappa, 
+    def __init__(self, ncol, nlyr, nstr, grav, mean_mol_weight, cp, aerosol_scale_factors, cSurf_dry, kappa, 
                  surf_sw_albedo, sr_sun, btemp0, ttemp0, solar_temp,
-                 lum_scale, nspecies, coszen, nswbin, pbot, nmom):
+                 lum_scale, nspecies, coszen, nswbin, pbot, nmom, rho_rt_cutoff):
         self.ncol = ncol  # Number of columns
         self.nlyr = nlyr  # Number of layers
         self.nstr = nstr
         self.grav = grav  # Gravitational acceleration (m/s^2)
         self.mean_mol_weight = mean_mol_weight  # Mean molecular weight (kg/mol)
-        self.cv = cv  # Specific heat capacity (J/(kg K))
+        self.cp = cp  # Isobaric specific heat capacity (J/(kg K))
         self.aerosol_scale_factors = aerosol_scale_factors  # Aerosol scaling factors
-        self.cSurf = cSurf  # Surface thermal inertia (J/(m^2 K))
+        self.cSurf_dry = cSurf_dry  # Surface thermal inertia (J/(m^2 K))
         self.kappa = kappa  # Thermal diffusivity (m^2/s)
         self.intg = {"type": "rk2"}  # Integration options (e.g., Runge-Kutta 2nd order)
         self.surf_sw_albedo = surf_sw_albedo  # Surface shortwave albedo
@@ -59,6 +59,7 @@ class RadiationModelOptions:
         self.nswbin = nswbin
         self.pbot = pbot
         self.nmom = nmom
+        self.rho_rt_cutoff = float(rho_rt_cutoff)
 
 def config_amars_rt_init(atm, options, species_opacity_files_list, aero_new_radius, CIA_tempgrid, rt_settings_yaml_filename, rundir, species_ids, cia_opacity_files_list, gen_new_cia_cktables):
     ncol, nlyr = atm['alt'].shape
@@ -203,12 +204,12 @@ def calc_amars_rt(rad, atm, bc, options, condensate_harp_key, harp_keys):
 
     #convert from mixing ratios to mol/m^3
     conc *= atm['pres'].unsqueeze(-1) / (constants.Rgas * atm["temp"].unsqueeze(-1))
-
+    
     netflux, downward_flux, upward_flux = rad.forward(conc, dz, bc, atm)
 
     return netflux, downward_flux, upward_flux
 
-def calc_dTdt(netflux, downward_flux, atm, bc, options, shared):
+def calc_dTdt(netflux, downward_flux, atm, bc, options, shared, cSurf):
 
     dz = atm["dz"]
 
@@ -226,27 +227,30 @@ def calc_dTdt(netflux, downward_flux, atm, bc, options, shared):
         )
     )
 
-    # Surface forcing
-    surf_forcing = downward_flux - \
-                   stefanBoltzmannConst * bc["btemp"].pow(4)
-    dTdt_surf = surf_forcing * (1 / options.cSurf)
+    # Surface forcing is purely radiative (downward minus upward) for now.
+    surf_forcing = -netflux[..., 0] 
+
+    dTdt_surf = surf_forcing / cSurf
     shared["result/dTdt_surf"] = dTdt_surf
 
     # Density (rho)
     rho = (atm['pres'] * options.mean_mol_weight) / \
           (constants.Rgas * atm["temp"])
 
+    # "vacuum regularization" prevents unrealistic heat spikes at low densities
+    rho = torch.clamp(rho, min=options.rho_rt_cutoff)
+
     # Density at levels
     l2l = Layer2LevelOptions(order=k2ndOrder)
     rhoh = layer2level(dz, rho.log(), l2l).exp()
-    cv_levels = layer2level(dz, options.cv, l2l)
-   
+    cp_levels = layer2level(dz, options.cp[0:1,:], l2l)
+
     # Thermal diffusion flux
-    thermal_flux = -options.kappa * rhoh * cv_levels * dTdz
+    thermal_flux = -options.kappa * rhoh * cp_levels * dTdz
     shared["result/thermal_diffusion_flux"] = thermal_flux
 
     # Atmospheric temperature change (dT_atm)
-    dTdt_atm = -1 / (rho * options.cv * dz) * (
+    dTdt_atm = -1 / (rho * options.cp[0:1,:] * dz) * (
         netflux.narrow(-1, 1, options.nlyr) +
         thermal_flux.narrow(-1, 1, options.nlyr) -
         netflux.narrow(-1, 0, options.nlyr) -
@@ -254,7 +258,7 @@ def calc_dTdt(netflux, downward_flux, atm, bc, options, shared):
     )
     shared["result/dTdt_atm"] = dTdt_atm
 
-    return dTdt_atm, dTdt_surf
+    return dTdt_atm, dTdt_surf, surf_forcing
 
 #our model is tracked on layers, so we need a way to find interpolate onto levels (in between the layers)
 class Layer2LevelOptions:
@@ -584,8 +588,8 @@ class JITCIA(torch.nn.Module):
         super().__init__()
         self.species_ids = species_ids
         self.cia_tempgrid = CIA_tempgrid
-        cia_name = opacity_filename.split('_')[0]
-        safe_cia_name = cia_name.replace("-", "_")
+        safe_cia_name = os.path.splitext(os.path.basename(opacity_filename))[0].split('_')[0]
+        safe_cia_name = safe_cia_name.replace("-", "_")
 
         cia_data = read_cia_file(opacity_filename)
         cia_interp = fillin_empty_k_data(cia_data)
