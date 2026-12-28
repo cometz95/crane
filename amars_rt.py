@@ -60,12 +60,39 @@ class RadiationModelOptions:
         self.pbot = pbot
         self.nmom = nmom
         self.rho_rt_cutoff = float(rho_rt_cutoff)
+        self.radiation_species_ids = None
+
+
+def map_radiation_species(model_species_ids, radiation_names):
+    """Map AMARS state keys to the species registry populated by PyHARP."""
+    by_name = {name.casefold(): idx for idx, name in enumerate(radiation_names)}
+    mapped = {}
+    for key in model_species_ids:
+        name = key.removeprefix("x").casefold()
+        if name not in by_name:
+            name = name.removesuffix("aer")
+        if name not in by_name:
+            raise ValueError(f"AMARS species {key!r} is missing from the radiation configuration")
+        mapped[key] = by_name[name]
+
+    if len(mapped) != len(radiation_names) or len(set(mapped.values())) != len(mapped):
+        raise ValueError("AMARS and radiation species must match one-to-one")
+    return mapped
 
 def config_amars_rt_init(atm, options, species_opacity_files_list, aero_new_radius, CIA_tempgrid, rt_settings_yaml_filename, rundir, species_ids, cia_opacity_files_list, gen_new_cia_cktables):
     ncol, nlyr = atm['alt'].shape
     bc = {}
 
     rad_op = RadiationOptions.from_yaml(rt_settings_yaml_filename)
+    radiation_species_ids = map_radiation_species(species_ids, pyharp.species_names())
+    options.radiation_species_ids = radiation_species_ids
+    radiation_keys_by_id = {idx: key for key, idx in radiation_species_ids.items()}
+    radiation_weights = pyharp.species_weights()
+    # Convective adjustment consumes weights in AMARS state order.
+    species_mol_weights = [
+        radiation_weights[radiation_species_ids[key]]
+        for key in sorted(species_ids, key=species_ids.get)
+    ]
 
     # configure bands
     for name, band in rad_op.bands().items():
@@ -81,8 +108,6 @@ def config_amars_rt_init(atm, options, species_opacity_files_list, aero_new_radi
         band.disort().accur(1.0e-12)
         disort_config(band.disort(), options.nstr, nlyr, ncol, nwave)
 
-        species_mol_weights = pyharp.species_weights()
-
         if name == "SW":  # shortwave
             band.ww(np.linspace(wmin, wmax, nwave))
             wave = tensor(band.ww(), dtype=torch.float64)
@@ -97,9 +122,9 @@ def config_amars_rt_init(atm, options, species_opacity_files_list, aero_new_radi
             #loop over aerosols
             for key in atm.keys():
                 if key.endswith("aer"):
-                    species_id = species_ids[key]
-                    mol_weight = species_mol_weights[species_id]
-                    opacity_filename = species_opacity_files_list[species_id]
+                    species_id = radiation_species_ids[key]
+                    mol_weight = radiation_weights[species_id]
+                    opacity_filename = species_opacity_files_list[species_ids[key]]
 
                     model = JITAero(species_id, opacity_filename, options, mol_weight, band, name, '', options.nmom)
                     scripted = torch.jit.script(model)
@@ -120,15 +145,10 @@ def config_amars_rt_init(atm, options, species_opacity_files_list, aero_new_radi
                 if opacity_entry.endswith('CIA'):
                     #get the species ids associated with each collisional pair
                     cia_species_ids = rad_op.bands()[name].opacities()[opacity_entry].species_ids()
-                    cia_species_keys = []
-
-                    #loop thru both partner pairs
-                    for partner_id in cia_species_ids:
-                        #Loop thru all species keys that exist
-                        for species_key, species_id in species_ids.items():
-                            #find the one which matches the partner pairs
-                            if species_id == partner_id:
-                                cia_species_keys.append(species_key[1:])
+                    cia_species_keys = [
+                        radiation_keys_by_id[partner_id][1:]
+                        for partner_id in cia_species_ids
+                    ]
 
                     k1, k2 = cia_species_keys[0], cia_species_keys[1]
                     required_checks = [f"{k1}-{k2}"]
@@ -158,9 +178,9 @@ def config_amars_rt_init(atm, options, species_opacity_files_list, aero_new_radi
             #loop over aerosols
             for key in atm.keys():
                 if key.endswith("aer"):
-                    species_id = species_ids[key]
-                    mol_weight = species_mol_weights[species_id]
-                    opacity_filename = species_opacity_files_list[species_id]
+                    species_id = radiation_species_ids[key]
+                    mol_weight = radiation_weights[species_id]
+                    opacity_filename = species_opacity_files_list[species_ids[key]]
 
                     model = JITAero(species_id, opacity_filename, options, mol_weight, band, name, wavenumber_grid_file, options.nmom)
                     scripted = torch.jit.script(model)
@@ -186,9 +206,15 @@ def calc_amars_rt(rad, atm, bc, options, condensate_harp_key, harp_keys):
     current_aero_index = 0
     num_aerosols = len(options.aerosol_scale_factors)
     
-    #harp keys must be in the same order as defined in the yaml file!!!!!
-    for i, harp_key in enumerate(harp_keys):
-        conc[:, :, i] = atm[harp_key]
+    radiation_species_ids = getattr(options, "radiation_species_ids", None)
+    if radiation_species_ids is None:
+        # Standalone callers can supply an already ordered radiation state.
+        radiation_species_ids = {key: idx for idx, key in enumerate(harp_keys)}
+
+    # Aerosol scale factors follow AMARS order, as in the case configuration.
+    for harp_key in harp_keys:
+        species_id = radiation_species_ids[harp_key]
+        conc[:, :, species_id] = atm[harp_key]
 
         #here we scale the radiatively active aerosols (to account for uncertainties in kinetics)
         # and check to make sure there is a scaler for each radiatively active aerosol species
@@ -198,7 +224,7 @@ def calc_amars_rt(rad, atm, bc, options, condensate_harp_key, harp_keys):
             if current_aero_index >= num_aerosols:
                 assert False, "Error: Found more 'aer' keys in your harp_species_list than the number of aerosol_scale_factors you supplied, these must be of equal length"
                 
-            conc[:, :, i] *= options.aerosol_scale_factors[current_aero_index]
+            conc[:, :, species_id] *= options.aerosol_scale_factors[current_aero_index]
             current_aero_index += 1
     assert current_aero_index == num_aerosols, "Error: You supplied less 'aer' keys in your harp_species_list than the number of aerosol_scale_factors, these must be of equal length"
 
