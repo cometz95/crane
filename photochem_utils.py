@@ -369,6 +369,7 @@ def run_photochem_onestep_andplot(
     bulk_condensate_key,
     *,
     photochem_threads=1,
+    initial_boundary_exchange=None,
 ):
     profile_dir = os.path.dirname(os.path.abspath(photo_intermediate_filename))
     with tempfile.TemporaryDirectory(dir=profile_dir) as work_dir:
@@ -410,9 +411,23 @@ def run_photochem_onestep_andplot(
         close_bulk_condensate_boundary(pc, bulk_condensate_key)
 
         surface_fluxes_before, _ = pc.gas_fluxes()
+        initial_state = pc.wrk.usol
+        if initial_boundary_exchange:
+            # The pressure boundary can reset the bottom cell before integration.
+            # This signed column exchange is in molecules/cm², separate from fluxes.
+            species_names = list(pc.dat.species_names[:pc.dat.nq])
+            input_state = pc.var.usol_init
+            bottom_width_cm = 2 * (pc.var.z[0] - pc.var.bottom_atmos)
+            initial_exchange = {}
+            for species in initial_boundary_exchange:
+                index = species_names.index(species)
+                initial_exchange[species] = (
+                    initial_state[index, 0] - input_state[index, 0]
+                ) * bottom_width_cm
+
         with photochem_openmp_threads(photochem_threads), suppress_fortran_output():
             success = pc.evolve(
-                photo_binary_filename, 0.0, pc.wrk.usol,
+                photo_binary_filename, 0.0, initial_state,
                 np.array([dt_photo]), overwrite=True,
             )
         if not success:
@@ -420,6 +435,8 @@ def run_photochem_onestep_andplot(
         surface_fluxes_after, _ = pc.gas_fluxes()
         pc.out2atmosphere_txt(working_atmosphere, overwrite=True)
         os.replace(working_atmosphere, photo_intermediate_filename)
+        if initial_boundary_exchange:
+            initial_boundary_exchange.update(initial_exchange)
 
     surface_fluxes = {
         species: 0.5 * (

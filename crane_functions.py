@@ -2500,7 +2500,7 @@ def calc_surface_balance_pre_pchem(
 def pay_photochem_energy_bill(
     surface_fluxes, dt, bc, cSurf,
     all_harp_condensate_keys, all_condensate_properties_list,
-    bc_types, Tmin, Tmax, bulk_condensate_key
+    bc_types, Tmin, Tmax, bulk_condensate_key, *, initial_boundary_exchange=None
 ):
     """Charge surface energy for vapor supplied by pressure boundaries."""
     surface_temp = bc["btemp"]
@@ -2518,6 +2518,8 @@ def pay_photochem_energy_bill(
             i
         ].saturation_data.mu
         molecular_flux = surface_fluxes.get(species, 0.0)
+        if initial_boundary_exchange:
+            molecular_flux += initial_boundary_exchange.get(species, 0.0) / dt
         # A positive boundary flux evaporates condensate from the external
         # reservoir; a negative flux deposits vapor back into it.
         vapor_mass_change = molecular_flux_to_mass_change(

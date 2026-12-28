@@ -198,6 +198,11 @@ if __name__ == "__main__":
         all_harp_condensate_keys = ("xH2O", condensate_harp_key)
         all_condensate_properties_list = (water_condensate_properties, condensate_properties)        
     condensate_bc_types = get_condensate_bc_types(photo_settings_yaml_filename, all_harp_condensate_keys)
+    pressure_boundary_condensates = [
+        key.removeprefix("x")
+        for key, boundary_type in zip(all_harp_condensate_keys, condensate_bc_types)
+        if boundary_type == "press" and key != "x" + params["bulk_condensate_key"]
+    ]
     if load_from_checkpoint:
         missing_ice_keys = [
             key
@@ -362,6 +367,7 @@ if __name__ == "__main__":
         )
         surface_ice_reservoirs = surface_ice_reservoirs_new
 
+        initial_boundary_exchange = dict.fromkeys(pressure_boundary_condensates, 0.0)
         (
             photo_alt_grid,
             cond_loss,
@@ -390,6 +396,7 @@ if __name__ == "__main__":
             all_harp_condensate_keys,
             params["bulk_condensate_key"],
             photochem_threads=params["photochem_threads"],
+            initial_boundary_exchange=initial_boundary_exchange,
         )
         dxdt_dict = calc_dxdt(
             photo_dens,
@@ -414,6 +421,7 @@ if __name__ == "__main__":
             params['Tmin'],
             params['Tmax'],
             params["bulk_condensate_key"],
+            initial_boundary_exchange=initial_boundary_exchange,
         )
         surface_energy_diagnostics["clamp_energy"] = (
             surface_energy_diagnostics["clamp_energy"]

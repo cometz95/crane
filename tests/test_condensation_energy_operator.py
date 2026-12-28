@@ -34,7 +34,7 @@ class CondensationOperatorEnergyTests(unittest.TestCase):
             / (8.314462618 * atmosphere["temp"])
         )
 
-    def test_pressure_boundary_flux_pays_surface_latent_energy(self):
+    def test_pressure_boundary_flux_and_initial_exchange_pay_surface_latent_energy(self):
         molecular_flux = 1.3e16
         dt = 500.0
         latent_heat = 2.856e6
@@ -47,36 +47,33 @@ class CondensationOperatorEnergyTests(unittest.TestCase):
             latent_heat=lambda temperature: latent_heat,
         )
         properties = SimpleNamespace(saturation_data=saturation)
-        boundary = {"btemp": torch.tensor([initial_temperature])}
-
-        surface_energy, clamp_energy, vapor_energy = (
-            pay_photochem_energy_bill(
-                {"H2O": molecular_flux},
-                dt,
-                boundary,
-                heat_capacity,
-                ["xH2O"],
-                [properties],
-                ["press"],
-                100.0,
-                400.0,
-                "CO2",
-            )
-        )
-
-        supplied_mass = molecular_flux_to_mass_change(
-            molecular_flux,
-            molar_mass,
-            dt,
-        )
-        expected_energy = -supplied_mass * latent_heat
-        self.assertAlmostEqual(surface_energy, expected_energy)
-        self.assertAlmostEqual(vapor_energy, -expected_energy)
-        self.assertEqual(clamp_energy.item(), 0.0)
-        self.assertAlmostEqual(
-            boundary["btemp"].item(),
-            initial_temperature + expected_energy / heat_capacity,
-        )
+        for initial_exchange in (0.0, 4e18, -8e18):
+            with self.subTest(initial_exchange=initial_exchange):
+                boundary = {"btemp": torch.tensor([initial_temperature])}
+                surface_energy, clamp_energy, vapor_energy = pay_photochem_energy_bill(
+                    {"H2O": molecular_flux},
+                    dt,
+                    boundary,
+                    heat_capacity,
+                    ["xH2O"],
+                    [properties],
+                    ["press"],
+                    100.0,
+                    400.0,
+                    "CO2",
+                    initial_boundary_exchange={"H2O": initial_exchange},
+                )
+                supplied_mass = molecular_flux_to_mass_change(
+                    molecular_flux + initial_exchange / dt, molar_mass, dt
+                )
+                expected_energy = -supplied_mass * latent_heat
+                self.assertAlmostEqual(surface_energy, expected_energy)
+                self.assertAlmostEqual(vapor_energy, -expected_energy)
+                self.assertEqual(clamp_energy.item(), 0.0)
+                self.assertAlmostEqual(
+                    boundary["btemp"].item(),
+                    initial_temperature + expected_energy / heat_capacity,
+                )
 
     def test_bulk_particle_is_cleared_from_initial_state(self):
         state = {
