@@ -97,6 +97,7 @@ def initialize_from_config(config_path):
     if type(photochem_every_steps) is not int or photochem_every_steps < 1:
         raise ValueError("runtime.photochem_every_steps must be a positive integer")
     photochem_forecast_max_seconds = optional_runtime_duration(runtime, "photochem_forecast_max_seconds")
+    max_dyn_timestep_seconds = optional_runtime_duration(runtime, "max_dyn_timestep_seconds")
     do_plot = runtime["do_plot"]
     outdir_name = runtime["outdir_name"]
     dt_dyn_init = runtime["dt_dyn_init"]
@@ -184,6 +185,7 @@ def initialize_from_config(config_path):
         "photochem_threads": photochem_threads,
         "photochem_every_steps": photochem_every_steps,
         "photochem_forecast_max_seconds": photochem_forecast_max_seconds,
+        "max_dyn_timestep_seconds": max_dyn_timestep_seconds,
         "t_lim": t_lim,
         "writeout_step": writeout_step,
         "dyn_timestep_safety_factor": dyn_timestep_safety_factor,

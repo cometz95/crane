@@ -304,7 +304,7 @@ if __name__ == "__main__":
             params['Tmin'],
             params['Tmax'],
         )
-        dt_dyn = min(dt_dyn, t_lim - tot_time)
+        dt_dyn = min(dt_dyn, params["max_dyn_timestep_seconds"], t_lim - tot_time)
         if chemistry_forecast is not None:
             dt_dyn = min(dt_dyn, chemistry_forecast.timestep_limit(photo_settings_yaml_filename))
         atm_before_rad_heating = copy.deepcopy(atm)
