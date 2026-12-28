@@ -1,0 +1,17 @@
+# AMARS numerical options
+
+Set these controls in the case YAML's existing `runtime` block.
+
+```yaml
+runtime:
+  photochem_every_steps: 12
+  photochem_forecast_max_seconds: 240000
+  upper_relaxation_layers: 3
+  upper_relaxation_factor: 5.0
+```
+
+- `photochem_every_steps` defaults to `1`, which runs Photochem on every climate step. A larger integer samples one Photochem solve at a fixed climate profile and applies successive chemistry changes on up to that many climate steps. A new solve starts when the forecast time is used up, the step count is reached, or the chemistry boundary switches. A checkpoint restart starts a new forecast from the restored atmosphere.
+- `photochem_forecast_max_seconds` optionally caps each forecast window in simulated seconds. Otherwise the window spans the first climate step's duration times `photochem_every_steps`, up to the end of the run. The window also bounds the climate steps that use it. The every-step chemistry path uses its actual climate step duration.
+- `upper_relaxation_layers` is the number of layers at the top of the climate grid whose temperature tendencies are divided by `upper_relaxation_factor` before choosing the dynamics step. The defaults of zero layers and a factor of one disable the slowdown.
+
+Longer chemistry windows change how often Photochem receives temperature and composition updates from AMARS. Compare condensation and surface ice against the every-step solution when selecting a cadence for a new case.

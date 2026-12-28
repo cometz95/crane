@@ -370,6 +370,7 @@ def run_photochem_onestep_andplot(
     *,
     photochem_threads=1,
     initial_boundary_exchange=None,
+    forecast_output=None,
 ):
     profile_dir = os.path.dirname(os.path.abspath(photo_intermediate_filename))
     with tempfile.TemporaryDirectory(dir=profile_dir) as work_dir:
@@ -425,10 +426,11 @@ def run_photochem_onestep_andplot(
                     initial_state[index, 0] - input_state[index, 0]
                 ) * bottom_width_cm
 
+        output_times = np.array([dt_photo]) if forecast_output is None else forecast_output["times"]
         with photochem_openmp_threads(photochem_threads), suppress_fortran_output():
             success = pc.evolve(
                 photo_binary_filename, 0.0, initial_state,
-                np.array([dt_photo]), overwrite=True,
+                output_times, overwrite=True,
             )
         if not success:
             raise RuntimeError(f"Photochem failed to advance the requested {dt_photo:g} seconds")
@@ -486,6 +488,30 @@ def run_photochem_onestep_andplot(
         p_pchem
     )
     atm['pres'] = torch.tensor(new_p_on_atm.copy()).unsqueeze(0)/10
+
+    if forecast_output is not None:
+        solution = evo_read_evolve_output(photo_binary_filename)
+        surface_samples = [surface_fluxes_before]
+        initial_cond = pc.production_and_loss(cond_pchem_name, initial_state)
+        loss_samples = [initial_cond.loss.sum(axis=1)]
+        production_samples = [initial_cond.production.sum(axis=1)]
+        for index in range(len(solution["time"]) - 1):
+            pc.wrk.usol = np.asfortranarray(solution["usol"][..., index])
+            surface, _ = pc.gas_fluxes()
+            surface_samples.append(surface)
+            sample_cond = pc.production_and_loss(cond_pchem_name, pc.wrk.usol)
+            loss_samples.append(sample_cond.loss.sum(axis=1))
+            production_samples.append(sample_cond.production.sum(axis=1))
+        surface_samples.append(surface_fluxes_after)
+        loss_samples.append(cond_loss)
+        production_samples.append(cond_production)
+        forecast_output.update(
+            solution=solution,
+            surface_samples=surface_samples,
+            loss_samples=np.stack(loss_samples),
+            production_samples=np.stack(production_samples),
+            particle_count=pc.dat.np,
+        )
 
     return (
         photo_alt_grid,

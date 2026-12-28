@@ -11,6 +11,18 @@ def load_config(yaml_file):
     with open(yaml_file, "r") as f:
         return yaml.safe_load(f)
 
+def optional_runtime_duration(runtime, name):
+    configured = runtime.get(name)
+    if configured is None:
+        return math.inf
+    try:
+        seconds = float(configured)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"runtime.{name} must be null or a finite positive number") from exc
+    if isinstance(configured, bool) or not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError(f"runtime.{name} must be null or a finite positive number")
+    return seconds
+
 def initialize_from_config(config_path):
     config = load_config(config_path)
 
@@ -81,6 +93,10 @@ def initialize_from_config(config_path):
     photochem_threads = runtime.get("photochem_threads", 1)
     if type(photochem_threads) is not int or photochem_threads < 1:
         raise ValueError("runtime.photochem_threads must be a positive integer")
+    photochem_every_steps = runtime.get("photochem_every_steps", 1)
+    if type(photochem_every_steps) is not int or photochem_every_steps < 1:
+        raise ValueError("runtime.photochem_every_steps must be a positive integer")
+    photochem_forecast_max_seconds = optional_runtime_duration(runtime, "photochem_forecast_max_seconds")
     do_plot = runtime["do_plot"]
     outdir_name = runtime["outdir_name"]
     dt_dyn_init = runtime["dt_dyn_init"]
@@ -166,6 +182,8 @@ def initialize_from_config(config_path):
         "upper_relaxation_layers": upper_relaxation_layers,
         "upper_relaxation_factor": upper_relaxation_factor,
         "photochem_threads": photochem_threads,
+        "photochem_every_steps": photochem_every_steps,
+        "photochem_forecast_max_seconds": photochem_forecast_max_seconds,
         "t_lim": t_lim,
         "writeout_step": writeout_step,
         "dyn_timestep_safety_factor": dyn_timestep_safety_factor,

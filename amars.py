@@ -44,6 +44,7 @@ from photochem_utils import (
     update_photochem_all,
 )
 from crane_yaml_loader import initialize_from_config
+from photochem_forecast import PhotochemForecast
 
 torch.set_default_dtype(torch.float64)
 
@@ -83,6 +84,10 @@ if __name__ == "__main__":
     load_from_checkpoint = params['load_from_checkpoint']
     upper_relaxation_layers = params["upper_relaxation_layers"]
     upper_relaxation_factor = params["upper_relaxation_factor"]
+    photochem_every_steps = params["photochem_every_steps"]
+    chemistry_forecast = None
+    if photochem_every_steps > 1:
+        chemistry_forecast = PhotochemForecast(photochem_every_steps, params["photochem_forecast_max_seconds"])
 
     #surface pressures of gasses must be modified directly in settings.yaml, essentially choosing their surface inventories
     photo_settings_yaml_filename = os.path.join(rundir, params['photo_settings_yaml_filename'])
@@ -300,6 +305,8 @@ if __name__ == "__main__":
             params['Tmax'],
         )
         dt_dyn = min(dt_dyn, t_lim - tot_time)
+        if chemistry_forecast is not None:
+            dt_dyn = min(dt_dyn, chemistry_forecast.timestep_limit(photo_settings_yaml_filename))
         atm_before_rad_heating = copy.deepcopy(atm)
         surface_temp_before_step = bc["btemp"].clone()
         atm, bc, radiative_temperature_diagnostics = safe_euler_integrate_temperature(
@@ -368,44 +375,42 @@ if __name__ == "__main__":
         surface_ice_reservoirs = surface_ice_reservoirs_new
 
         initial_boundary_exchange = dict.fromkeys(pressure_boundary_condensates, 0.0)
-        (
-            photo_alt_grid,
-            cond_loss,
-            cond_production,
-            photo_dens,
-            atm,
-            surface_fluxes,
-        ) = run_photochem_onestep_andplot(
-            x_atm_all,
-            options,
-            photo_binary_filename,
-            photo_intermediate_filename,
-            atm,
-            dt_dyn,
-            params["do_plot"],
-            photo_settings_yaml_filename,
-            photochem_rxn_file,
-            cond_pchem_name,
-            params["pchem_sun_spectrum_file"],
-            params["pchem_k_cond"],
-            params["pchem_k_evap"],
-            params["pchem_smooth_factor"],
-            pressure_dilution_factor,
-            params["pchem_species_dict"],
-            params["harp_species_dict"],
-            all_harp_condensate_keys,
-            params["bulk_condensate_key"],
+        chemistry_inputs = dict(
+            x_atm_all=x_atm_all,
+            options=options,
+            photo_binary_filename=photo_binary_filename,
+            photo_intermediate_filename=photo_intermediate_filename,
+            atm=atm,
+            dt_photo=dt_dyn,
+            do_plot=params["do_plot"],
+            photo_settings_yaml_filename=photo_settings_yaml_filename,
+            photochem_rxn_file=photochem_rxn_file,
+            cond_pchem_name=cond_pchem_name,
+            pchem_sun_spectrum_file=params["pchem_sun_spectrum_file"],
+            pchem_k_cond=params["pchem_k_cond"],
+            pchem_k_evap=params["pchem_k_evap"],
+            pchem_smooth_factor=params["pchem_smooth_factor"],
+            pressure_dilution_factor=pressure_dilution_factor,
+            photo_keys=params["pchem_species_dict"],
+            harp_keys=params["harp_species_dict"],
+            amars_condensate_keys=all_harp_condensate_keys,
+            bulk_condensate_key=params["bulk_condensate_key"],
             photochem_threads=params["photochem_threads"],
             initial_boundary_exchange=initial_boundary_exchange,
         )
-        dxdt_dict = calc_dxdt(
-            photo_dens,
-            photo_binary_filename,
-            photo_intermediate_filename,
-            dt_dyn
-        )
-
-        x_atm_all, atm = safe_euler_integrate_mixing_ratio(dxdt_dict, atm, dt_dyn, params['pchem_species_dict'], params['harp_species_dict'], x_atm_all, photo_alt_grid)
+        if chemistry_forecast is None:
+            photo_alt_grid, cond_loss, cond_production, photo_dens, atm, surface_fluxes = (
+                run_photochem_onestep_andplot(**chemistry_inputs)
+            )
+            dxdt_dict = calc_dxdt(photo_dens, photo_binary_filename, photo_intermediate_filename, dt_dyn)
+            x_atm_all, atm = safe_euler_integrate_mixing_ratio(
+                dxdt_dict, atm, dt_dyn, params["pchem_species_dict"],
+                params["harp_species_dict"], x_atm_all, photo_alt_grid,
+            )
+        else:
+            photo_alt_grid, cond_loss, cond_production, _, atm, surface_fluxes = (
+                chemistry_forecast.step(chemistry_inputs, t_lim - tot_time)
+            )
         (
             energy_from_evap_press_species,
             photochem_surface_clamp_energy,
