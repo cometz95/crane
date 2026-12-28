@@ -26,6 +26,7 @@ kb_cgs = 1.380649e-16  # Boltzmann constant in erg/K
 
 import os
 import contextlib
+import tempfile
 
 @contextlib.contextmanager
 def suppress_fortran_output():
@@ -353,48 +354,57 @@ def run_photochem_onestep_andplot(
     amars_condensate_keys,
     bulk_condensate_key,
 ):
-    update_photochem_all(
-        photo_intermediate_filename,
-        atm,
-        x_atm_all,
-        photo_settings_yaml_filename,
-        photochem_rxn_file,
-        pchem_sun_spectrum_file,
-        pressure_dilution_factor,
-        photo_keys,
-        harp_keys,
-    )
-    photo_atm_data = load_atmosphere_file(photo_intermediate_filename)
-    photo_alt_grid = photo_atm_data["alt"]
+    profile_dir = os.path.dirname(os.path.abspath(photo_intermediate_filename))
+    with tempfile.TemporaryDirectory(dir=profile_dir) as work_dir:
+        working_atmosphere = os.path.join(work_dir, "atmosphere.txt")
+        update_photochem_all(
+            photo_intermediate_filename,
+            atm,
+            x_atm_all,
+            photo_settings_yaml_filename,
+            photochem_rxn_file,
+            pchem_sun_spectrum_file,
+            pressure_dilution_factor,
+            photo_keys,
+            harp_keys,
+            output_filepath=working_atmosphere,
+        )
+        photo_atm_data = load_atmosphere_file(working_atmosphere)
+        photo_alt_grid = photo_atm_data["alt"]
 
-    pc = EvoAtmosphere(
-        photochem_rxn_file,
-        photo_settings_yaml_filename,
-        pchem_sun_spectrum_file,
-        photo_intermediate_filename,
-    )
+        pc = EvoAtmosphere(
+            photochem_rxn_file,
+            photo_settings_yaml_filename,
+            pchem_sun_spectrum_file,
+            working_atmosphere,
+        )
 
-    pc.var.verbose = 1
-    pc.var.atol = 1e-18
-    pc.var.autodiff = True
-    pc.var.upwind_molec_diff = True
+        pc.var.verbose = 1
+        pc.var.atol = 1e-18
+        pc.var.autodiff = True
+        pc.var.upwind_molec_diff = True
 
-    configure_particle_condensation(
-        pc,
-        pchem_k_cond,
-        pchem_k_evap,
-        pchem_smooth_factor,
-        amars_condensate_keys,
-    )
-    close_bulk_condensate_boundary(pc, bulk_condensate_key)
+        configure_particle_condensation(
+            pc,
+            pchem_k_cond,
+            pchem_k_evap,
+            pchem_smooth_factor,
+            amars_condensate_keys,
+        )
+        close_bulk_condensate_boundary(pc, bulk_condensate_key)
 
-    surface_fluxes_before, _ = pc.gas_fluxes()
+        surface_fluxes_before, _ = pc.gas_fluxes()
+        with suppress_fortran_output():
+            success = pc.evolve(
+                photo_binary_filename, 0.0, pc.wrk.usol,
+                np.array([dt_photo]), overwrite=True,
+            )
+        if not success:
+            raise RuntimeError(f"Photochem failed to advance the requested {dt_photo:g} seconds")
+        surface_fluxes_after, _ = pc.gas_fluxes()
+        pc.out2atmosphere_txt(working_atmosphere, overwrite=True)
+        os.replace(working_atmosphere, photo_intermediate_filename)
 
-    tstart = 0.0
-    #evolve the atmosphere by dt_photo seconds
-    with suppress_fortran_output():
-        pc.evolve(photo_binary_filename, tstart, pc.wrk.usol, np.array([dt_photo]), overwrite=True)
-    surface_fluxes_after, _ = pc.gas_fluxes()
     surface_fluxes = {
         species: 0.5 * (
             surface_fluxes_before.get(species, 0.0)
@@ -431,8 +441,6 @@ def run_photochem_onestep_andplot(
     '''
     #pc.wrk.usol = np.maximum(pc.wrk.usol, 1.0e-100)
     
-    pc.out2atmosphere_txt(photo_intermediate_filename,overwrite=True)
-
     pl_cond = pc.production_and_loss(cond_pchem_name, pc.wrk.usol)
     cond_production = pl_cond.production.sum(axis=1)
     cond_loss = pl_cond.loss.sum(axis=1)
@@ -650,7 +658,9 @@ def update_photochem_all(
     pchem_sun_spectrum_file,
     pressure_dilution_factor,
     photo_keys,
-    harp_keys
+    harp_keys,
+    *,
+    output_filepath=None,
 ):
     # need to write pchem zgrid the first time before this is called
     old_chem_atmosphere_data = load_atmosphere_file(photo_intermediate_filename)
@@ -704,7 +714,7 @@ def update_photochem_all(
     modify_atmospheric_parameters(
         old_chem_atmosphere_data,
         updates,
-        output_filepath=photo_intermediate_filename
+        output_filepath=photo_intermediate_filename if output_filepath is None else output_filepath,
     )
 
 def calc_dxdt(photo_den, photo_binary_filename, photo_intermediate_filename, dt_photo):
