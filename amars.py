@@ -7,6 +7,7 @@ import glob
 
 from amars_rt import calc_amars_rt, calc_dTdt
 from crane_functions import (
+    PhotochemForecast,
     add_latent_energy_diagnostics,
     add_surface_energy_diagnostics,
     calc_cp,
@@ -44,7 +45,6 @@ from photochem_utils import (
     update_photochem_all,
 )
 from crane_yaml_loader import initialize_from_config
-from photochem_forecast import PhotochemForecast
 
 torch.set_default_dtype(torch.float64)
 
