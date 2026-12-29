@@ -1,3 +1,4 @@
+import math
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -8,6 +9,7 @@ try:
     from crane_functions import (
         Rgas_SI,
         SaturationData,
+        bulk_condensation_step_limits,
         calc_precip_rates,
         calc_surface_balance_pre_pchem,
         molecular_flux_to_mass_change,
@@ -276,6 +278,48 @@ class CondensationOperatorEnergyTests(unittest.TestCase):
                 self.assertAlmostEqual(sensible, released, delta=energy_tolerance)
 
         self.assertAlmostEqual(pressure_change.item(), -options.grav * condensed_mass.sum().item())
+
+    def test_bulk_timestep_resolves_water_frost_and_fallout(self):
+        saturation = SaturationData(
+            a_c=179_316_100.0, b_c=0.0,
+            a_v=2_841_421.0, b_v=-1399.732,
+            a_s=2_746_884.0, b_s=418.1527,
+            T_critical=647.0, T_triple=273.15, T_ref=373.15,
+            P_ref=101_420.0, mu=0.01801534,
+        )
+        frost_temperature = 250.0
+        frost_pressure = saturation.sat_pressure(frost_temperature)
+        options = SimpleNamespace(
+            mean_mol_weight=0.02, cp=torch.tensor([[1200.0]]), rho_rt_cutoff=1e-5,
+        )
+        atmosphere = {
+            "temp": torch.tensor([[260.0]]),
+            "pres": torch.tensor([[2 * frost_pressure * 260.0 / frost_temperature]]),
+            "xH2O": torch.tensor([[0.5]]),
+            "dz": torch.tensor([[1000.0]]),
+        }
+        cooling = torch.tensor([[-0.002]])
+        frost_dt, fallout_dt, _ = bulk_condensation_step_limits(
+            atmosphere, options, "xH2O", saturation, cooling, 10_000.0, 100.0, 0.1,
+        )
+        self.assertLessEqual(frost_dt, 5000.0)
+        self.assertAlmostEqual(frost_dt, 5000.0, delta=0.05)
+        self.assertEqual(fallout_dt, math.inf)
+
+        atmosphere["temp"] = torch.tensor([[frost_temperature]])
+        atmosphere["pres"] = torch.tensor([[2 * frost_pressure]])
+        _, _, previous = bulk_condensation_step_limits(
+            atmosphere, options, "xH2O", saturation, cooling, 10_000.0, 100.0, 0.1,
+        )
+        frost_dt, fallout_dt, next_fallout = bulk_condensation_step_limits(
+            atmosphere, options, "xH2O", saturation, 2 * cooling, 50_000.0, 100.0, 0.1,
+            previous_fallout=previous, previous_dt=10_000.0,
+        )
+        self.assertEqual(frost_dt, math.inf)
+        self.assertGreater(previous.item(), 0)
+        self.assertAlmostEqual(next_fallout.item(), 2 * previous.item())
+        self.assertLess(fallout_dt, 50_000.0)
+        self.assertAlmostEqual(fallout_dt, math.sqrt(2 * 0.1 * 10_000 / previous.item()))
 
     def test_surface_evaporation_stops_at_bottom_layer_saturation(self):
         class Saturation:

@@ -12,17 +12,17 @@ def load_config(yaml_file):
     with open(yaml_file, "r") as f:
         return yaml.safe_load(f)
 
-def optional_runtime_duration(runtime, name):
+def optional_positive_runtime_number(runtime, name):
     configured = runtime.get(name)
     if configured is None:
         return math.inf
     try:
-        seconds = float(configured)
+        value = float(configured)
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"runtime.{name} must be null or a finite positive number") from exc
-    if isinstance(configured, bool) or not math.isfinite(seconds) or seconds <= 0:
+    if isinstance(configured, bool) or not math.isfinite(value) or value <= 0:
         raise ValueError(f"runtime.{name} must be null or a finite positive number")
-    return seconds
+    return value
 
 def initialize_from_config(config_path):
     config = load_config(config_path)
@@ -97,8 +97,9 @@ def initialize_from_config(config_path):
     photochem_every_steps = runtime.get("photochem_every_steps", 1)
     if type(photochem_every_steps) is not int or photochem_every_steps < 1:
         raise ValueError("runtime.photochem_every_steps must be a positive integer")
-    photochem_forecast_max_seconds = optional_runtime_duration(runtime, "photochem_forecast_max_seconds")
-    max_dyn_timestep_seconds = optional_runtime_duration(runtime, "max_dyn_timestep_seconds")
+    photochem_forecast_max_seconds = optional_positive_runtime_number(runtime, "photochem_forecast_max_seconds")
+    max_dyn_timestep_seconds = optional_positive_runtime_number(runtime, "max_dyn_timestep_seconds")
+    bulk_condensation_mass_error = optional_positive_runtime_number(runtime, "bulk_condensation_mass_error_kg_m2")
     do_plot = runtime["do_plot"]
     outdir_name = runtime["outdir_name"]
     dt_dyn_init = runtime["dt_dyn_init"]
@@ -121,7 +122,7 @@ def initialize_from_config(config_path):
     bulk_condensate_lowerbound = None
     if bulk_condensate_key != '':
         bulk_condensate_lowerbound = (
-            config["photochem_surface_pressures"][bulk_condensate_key] / 10
+            float(config["photochem_surface_pressures"][bulk_condensate_key]) / 10
         )  # convert dyn cm^-2 to Pa
 
     # === Chemical switching ===
@@ -188,6 +189,7 @@ def initialize_from_config(config_path):
         "photochem_every_steps": photochem_every_steps,
         "photochem_forecast_max_seconds": photochem_forecast_max_seconds,
         "max_dyn_timestep_seconds": max_dyn_timestep_seconds,
+        "bulk_condensation_mass_error_kg_m2": bulk_condensation_mass_error,
         "t_lim": t_lim,
         "writeout_step": writeout_step,
         "dyn_timestep_safety_factor": dyn_timestep_safety_factor,

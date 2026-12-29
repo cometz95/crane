@@ -4,12 +4,14 @@ import torch
 import os
 import argparse
 import glob
+import math
 
 from amars_rt import calc_amars_rt, calc_dTdt
 from crane_functions import (
     PhotochemForecast,
     add_latent_energy_diagnostics,
     add_surface_energy_diagnostics,
+    bulk_condensation_step_limits,
     calc_cp,
     calc_cp_list,
     calc_dyn_tempstep,
@@ -197,19 +199,22 @@ if __name__ == "__main__":
             params["bulk_condensate_key"],
         )
     
-    cp_model_list = calc_cp_list(params['pchem_species_dict'], photochem_rxn_file, species_mol_weights, params["bulk_condensate_key"])
-
-    if params["bulk_condensate_key"] != '':
-        all_harp_condensate_keys = ("x" + params["bulk_condensate_key"], "xH2O", condensate_harp_key)
-        all_condensate_properties_list = (cp_model_list[-1], water_condensate_properties, condensate_properties)
-    else:
-        all_harp_condensate_keys = ("xH2O", condensate_harp_key)
-        all_condensate_properties_list = (water_condensate_properties, condensate_properties)        
+    bulk_condensate_key = params["bulk_condensate_key"]
+    cp_model_list = calc_cp_list(
+        params['pchem_species_dict'], photochem_rxn_file, species_mol_weights, bulk_condensate_key,
+    )
+    bulk_harp_key = "x" + bulk_condensate_key if bulk_condensate_key else None
+    bulk_properties = cp_model_list[-1] if bulk_condensate_key else None
+    condensates = {bulk_harp_key: bulk_properties} if bulk_harp_key else {}
+    condensates.setdefault("xH2O", water_condensate_properties)
+    condensates.setdefault(condensate_harp_key, condensate_properties)
+    all_harp_condensate_keys = tuple(condensates)
+    all_condensate_properties_list = tuple(condensates.values())
     condensate_bc_types = get_condensate_bc_types(photo_settings_yaml_filename, all_harp_condensate_keys)
     pressure_boundary_condensates = [
         key.removeprefix("x")
         for key, boundary_type in zip(all_harp_condensate_keys, condensate_bc_types)
-        if boundary_type == "press" and key != "x" + params["bulk_condensate_key"]
+        if boundary_type == "press" and key != bulk_harp_key
     ]
     if load_from_checkpoint:
         missing_ice_keys = [
@@ -256,6 +261,10 @@ if __name__ == "__main__":
             switch_index = len(params['photo_settings_yaml_filenames']) - 1
         photo_settings_yaml_filename = params['photo_settings_yaml_filenames'][switch_index]
 
+    bulk_mass_error = params["bulk_condensation_mass_error_kg_m2"]
+    use_bulk_step_limits = bulk_harp_key is not None and math.isfinite(bulk_mass_error)
+    previous_fallout = previous_dt = convective_rate = None
+    frost_limited_steps = fallout_limited_steps = 0
     while tot_time < t_lim:
 
         # Each timestep applies radiation, saturation/convective adjustment,
@@ -263,9 +272,6 @@ if __name__ == "__main__":
         netflux, downward_flux, upward_flux = calc_amars_rt(rad, atm, bc, options, condensate_harp_key, params['harp_species_dict'])
 
         pressure_dilution_factor = None
-        bulk_properties = (
-            cp_model_list[-1] if params["bulk_condensate_key"] else None
-        )
         main_condensate_key, main_condensate_properties = (
             choose_main_condensate(
                 atm,
@@ -310,6 +316,19 @@ if __name__ == "__main__":
         dt_dyn = min(dt_dyn, params["max_dyn_timestep_seconds"], t_lim - tot_time)
         if chemistry_forecast is not None:
             dt_dyn = min(dt_dyn, chemistry_forecast.timestep_limit(photo_settings_yaml_filename))
+        if use_bulk_step_limits:
+            # Carry the measured convective sensible heating forward as a predictor.
+            cooling_tendency = dTdt_atm if convective_rate is None else dTdt_atm + convective_rate
+            frost_dt, fallout_dt, previous_fallout = bulk_condensation_step_limits(
+                atm, options, bulk_harp_key, bulk_properties.saturation_data,
+                cooling_tendency, dt_dyn, params["Tmin"], bulk_mass_error,
+                previous_fallout, previous_dt,
+            )
+            bulk_dt = min(frost_dt, fallout_dt)
+            if bulk_dt < dt_dyn:
+                frost_limited_steps += int(frost_dt <= fallout_dt)
+                fallout_limited_steps += int(fallout_dt < frost_dt)
+                dt_dyn = min(dt_dyn, max(0.01, bulk_dt))
         atm_before_rad_heating = copy.deepcopy(atm)
         surface_temp_before_step = bc["btemp"].clone()
         atm, bc, radiative_temperature_diagnostics = safe_euler_integrate_temperature(
@@ -317,6 +336,8 @@ if __name__ == "__main__":
             params['dyn_T_cutoff'], params['Tmin'], params['Tmax']
         )
         atm["pres"] = (atm_before_rad_heating["pres"]/atm_before_rad_heating["temp"]) * atm["temp"]
+        if use_bulk_step_limits:
+            temperature_after_radiation = atm["temp"].clone()
         
         (
             atm,
@@ -531,6 +552,9 @@ if __name__ == "__main__":
             surface_energy_diagnostics,
             post_surface_energy,
         )
+        if use_bulk_step_limits:
+            convective_rate = (atm["temp"] - temperature_after_radiation) / dt_dyn - dTdt_latent
+            previous_dt = dt_dyn
 
         surface_ice_change = {
             key: surface_ice_reservoirs[key]
@@ -622,5 +646,8 @@ if __name__ == "__main__":
         
         #print(step)
 
+    if use_bulk_step_limits:
+        print(f"Bulk condensation timestep limited {frost_limited_steps} steps on frost onset "
+              f"and {fallout_limited_steps} steps on fallout rate changes")
     print('model finished successfully after ' + str(tot_time) + ' seconds')
     shutil.copy(photo_intermediate_filename, final_photo_state_filename)

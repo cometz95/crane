@@ -1434,6 +1434,60 @@ def calc_dyn_tempstep(btemp, dTdt_surf, atm_temps, dTdt_atm, dyn_timestep_safety
 
     return dt_dyn
 
+def bulk_condensation_step_limits(atm, options, bulk_key, saturation, temperature_rate,
+                                  candidate_dt, minimum_temperature, mass_error,
+                                  previous_fallout=None, previous_dt=None):
+    """Resolve frost onset and changes in the cooling-driven bulk fallout rate."""
+    temp = atm["temp"]
+    partial_pressure = atm[bulk_key] * atm["pres"]
+    vapor_constant = Rgas_SI / saturation.mu
+    vapor_mass = partial_pressure / (vapor_constant * temp) * atm["dz"]
+    # Ignore the portion of the upper column whose entire vapor inventory
+    # falls within the error budget.
+    material = vapor_mass.flip(-1).cumsum(dim=-1).flip(-1) > mass_error
+    saturation_pressure = saturation.sat_pressure(temp)
+    active = partial_pressure >= 0.999 * saturation_pressure
+
+    # The temperature operator keeps gas number density fixed. A crossing
+    # therefore occurs when the saturation pressure divided by T falls to p/T.
+    predicted_temp = (temp + temperature_rate.clamp_max(0) * candidate_dt).clamp_min(minimum_temperature)
+    target = partial_pressure / temp
+    crosses_frost = (
+        material & ~active & (temperature_rate < 0)
+        & (saturation.sat_pressure(predicted_temp) / predicted_temp <= target)
+    )
+    frost_dt = math.inf
+    if crosses_frost.any():
+        lower = predicted_temp[crosses_frost]
+        upper = temp[crosses_frost]
+        crossing_target = target[crosses_frost]
+        for _ in range(18):
+            midpoint = (lower + upper) / 2
+            below_frost = saturation.sat_pressure(midpoint) / midpoint <= crossing_target
+            lower = torch.where(below_frost, midpoint, lower)
+            upper = torch.where(below_frost, upper, midpoint)
+        # Finish the approach on the dry side. Landing on the cold bracket
+        # would run the moist adjustment during the step that reaches onset.
+        frost_dt = float(((upper - temp[crosses_frost]) / temperature_rate[crosses_frost]).min())
+
+    # At saturation, cooling is shared between sensible cooling and latent heat.
+    density = (atm["pres"] * options.mean_mol_weight / (Rgas_SI * temp)).clamp_min(options.rho_rt_cutoff)
+    capacity = density * options.cp[0:1, :] * atm["dz"]
+    latent_heat = saturation.latent_heat(temp)
+    saturated_mass = saturation_pressure / (vapor_constant * temp) * atm["dz"]
+    mass_slope = (saturated_mass / temp * (latent_heat / (vapor_constant * temp) - 1)).clamp_min(0)
+    cooling = (-capacity * temperature_rate).clamp_min(0)
+    fallout = torch.where(
+        material & active, cooling * mass_slope / (capacity + latent_heat * mass_slope), 0.0,
+    )
+    fallout_dt = math.inf
+    if previous_fallout is not None:
+        rate_change = float((fallout - previous_fallout).abs().sum(dim=-1).max())
+        if rate_change > 0:
+            fallout_dt = math.sqrt(2 * mass_error * previous_dt / rate_change)
+    return frost_dt, fallout_dt, fallout
+
+
 def fmt(x):
     if isinstance(x, (int, np.integer)):
         return f"{x:12d}"
