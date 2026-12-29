@@ -52,6 +52,24 @@ select_newer_step_candidate = checkpoint_namespace[
 missing_restart_fields = checkpoint_namespace["missing_restart_fields"]
 
 
+class RestartInitializationTests(unittest.TestCase):
+    def test_pressure_normalization_is_only_run_on_fresh_start(self):
+        amars = ast.parse((Path(__file__).resolve().parents[1] / "amars.py").read_text())
+        (normalization,) = [
+            node for node in ast.walk(amars)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "update_p_dens"
+        ]
+        fresh_start_branches = [
+            branch for node in ast.walk(amars)
+            if isinstance(node, ast.If)
+            and ast.unparse(node.test) == "not load_from_checkpoint"
+            for branch in node.body
+        ]
+        self.assertTrue(any(normalization in ast.walk(branch) for branch in fresh_start_branches))
+
+
 class AveragedCheckpointRestartTests(unittest.TestCase):
     def test_step_zero_record_is_not_counted_as_a_merge_block(self):
         self.assertEqual(

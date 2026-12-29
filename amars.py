@@ -182,17 +182,20 @@ if __name__ == "__main__":
         #the below function can be modified to initialize the dT/dt and dx/dt rates, which can be used, if we want to move in the direction of calling the photochem every N timesteps instead of every 1
     #rad, bc, species_mol_weights = init_rates(x_atm_all, photo_binary_filename, photo_intermediate_filename, atm, options, params['pchem_species_dict'], params['harp_species_dict'], params['dt_dyn_init'], shared, params['do_plot'], photo_settings_yaml_filename, params['species_opacity_files_list'], condensate_harp_key, params['aero_new_radius'], params['CIA_tempgrid'], rt_settings_yaml_filename, photochem_rxn_file, cond_pchem_name, rundir, species_ids, params["cia_opacity_files_list"], params["gen_new_cia_cktables"])
     rad, bc, species_mol_weights = config_amars_rt_init(atm, options, params['species_opacity_files_list'], params['aero_new_radius'], params['CIA_tempgrid'], rt_settings_yaml_filename, params['opacity_dir_name'], species_ids, params["cia_opacity_files_list"], params["gen_new_cia_cktables"])
-    atm, atm_dens, photo_dens, photo_p = update_p_dens(
-        photo_intermediate_filename,
-        photo_settings_yaml_filename,
-        atm,
-        x_atm_all,
-        photochem_rxn_file,
-        params['pchem_sun_spectrum_file'],
-        params['pchem_species_dict'],
-        params['harp_species_dict'],
-        params["bulk_condensate_key"],
-    )
+    if not load_from_checkpoint:
+        # Photochem's startup normalization sets a fresh column's pressure and
+        # composition. A resumed column already has these from the checkpoint.
+        atm, _, _, _ = update_p_dens(
+            photo_intermediate_filename,
+            photo_settings_yaml_filename,
+            atm,
+            x_atm_all,
+            photochem_rxn_file,
+            params['pchem_sun_spectrum_file'],
+            params['pchem_species_dict'],
+            params['harp_species_dict'],
+            params["bulk_condensate_key"],
+        )
     
     cp_model_list = calc_cp_list(params['pchem_species_dict'], photochem_rxn_file, species_mol_weights, params["bulk_condensate_key"])
 
