@@ -60,13 +60,13 @@ species:
 opacities:
   H2SO4:
     type: jit
-    data: [h2so4-<band>.pt]
+    data: [xH2SO4aer-<band>.pt]
     species: [H2SO4]
     nmom: 4
 
   S8:
     type: jit
-    data: [s8-<band>.pt]
+    data: [xS8aer-<band>.pt]
     species: [S8]
     nmom: 4
 
