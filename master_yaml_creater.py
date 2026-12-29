@@ -21,6 +21,11 @@ def gen_yamls(template_yaml):
     with open(template_yaml, 'r') as f:
         base_config = yaml.load(f)
 
+    template_opacities = dict(zip(
+        base_config['species']['pchem_species'],
+        base_config['filenames'].get('species_opacity_files_list', []),
+    ))
+
     # Loop variables
     co2_pressures = [0.5e6, 1.0e6, 1.5e6]
     h2_pressures = {0.5e6: 0.1e6, 1.0e6: 0.05e6, 1.5e6: 0.033e6}
@@ -89,6 +94,16 @@ def gen_yamls(template_yaml):
 
                             config['filenames']['h2so4_opacity'] = DoubleQuotedScalarString(f'h2so4_mieparams_r{aero_str}um.txt')
                             config['filenames']['s8_opacity'] = DoubleQuotedScalarString(f's8_mieparams_r{aero_str}um.txt')
+
+                            # Match the file slots to the species order selected for this case.
+                            aerosol_opacities = {
+                                'S8aer': config['filenames']['s8_opacity'],
+                                'H2SO4aer': config['filenames']['h2so4_opacity'],
+                            }
+                            config['filenames']['species_opacity_files_list'] = to_quoted_inline_list([
+                                aerosol_opacities.get(species, template_opacities.get(species, ''))
+                                for species in config['species']['pchem_species']
+                            ])
 
                             # Quote other filenames for consistency
                             for key in ['photo_settings_yaml', 'photochem_rxn_file']:
