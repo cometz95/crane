@@ -6,12 +6,13 @@ try:
     import torch
 
     from crane_functions import (
-        calc_equilibrium_error_derivative,
+        Rgas_SI,
+        SaturationData,
+        calc_precip_rates,
         calc_surface_balance_pre_pchem,
-        calc_temperature_equilibrium_error,
         molecular_flux_to_mass_change,
-        newton_raphson,
         pay_photochem_energy_bill,
+        solve_condensation_temperature,
     )
     from photochem_utils import (
         clear_bulk_particle_from_initial_state,
@@ -172,7 +173,7 @@ class CondensationOperatorEnergyTests(unittest.TestCase):
                 amars_condensate_keys=("xH2O", "xH2S"),
             )
 
-    def test_newton_solution_conserves_latent_and_sensible_energy(self):
+    def test_temperature_solution_conserves_latent_and_sensible_energy(self):
         latent_heat = 600_000.0
 
         class ConstantSaturation:
@@ -186,7 +187,6 @@ class CondensationOperatorEnergyTests(unittest.TestCase):
             def latent_heat(temperature):
                 return torch.full_like(temperature, latent_heat)
 
-        properties = SimpleNamespace(saturation_data=ConstantSaturation())
         initial_temperature = torch.tensor([[200.0]])
         rho_vapor_initial = torch.tensor([[0.02]])
         layer_thickness = torch.tensor([[1.0]])
@@ -195,24 +195,9 @@ class CondensationOperatorEnergyTests(unittest.TestCase):
         alpha = torch.tensor([[0.5]])
         active = torch.tensor([[True]])
 
-        args = (
-            initial_temperature,
-            "xCO2",
-            "CO2",
-            properties,
-            1.0,
-            rho_vapor_initial,
-            layer_thickness,
-            heat_capacity,
-            air_mass,
-            alpha,
-        )
-        final_temperature = newton_raphson(
-            calc_temperature_equilibrium_error,
-            calc_equilibrium_error_derivative,
-            initial_temperature,
-            active,
-            args,
+        final_temperature = solve_condensation_temperature(
+            initial_temperature, ConstantSaturation(), 1.0, rho_vapor_initial,
+            layer_thickness, heat_capacity * air_mass, alpha, active, "xCO2",
         )
 
         condensed_mass = rho_vapor_initial * layer_thickness * alpha
@@ -227,6 +212,70 @@ class CondensationOperatorEnergyTests(unittest.TestCase):
         )
 
         self.assertLess(float(relative_error), 0.01)
+
+    def test_atmospheric_co2_fallout_closes_energy_above_pressure_frost_point(self):
+        from scipy.optimize import brentq
+
+        # Values from the AMARS CO2aer fit, expressed in SI units.
+        saturation = SaturationData(
+            a_c=16_359_080.0, b_c=0.0,
+            a_v=607_012.982886, b_v=-101.491436,
+            a_s=607_012.982886, b_s=-101.491436,
+            T_critical=304.13, T_triple=216.58, T_ref=250.0,
+            P_ref=3_402_228.68, mu=0.04401,
+        )
+        # Include strong supersaturation, near-saturation with partial and
+        # full adjustment, a dry layer, and zero kinetic adjustment.
+        initial = torch.tensor([[150.0, 120.0, 168.9, 157.85, 175.0, 150.0]])
+        pressure_frost = torch.tensor([[169.0, 190.0, 169.0, 157.8654, 169.0, 169.0]])
+        pressure = saturation.sat_pressure(pressure_frost)
+        alpha = torch.tensor([[0.6, 1.0, 0.6, 1.0, 1.0, 0.0]])
+        dz = 3_000.0
+        cp = 750.0
+        atmosphere = {
+            "temp": initial,
+            "pres": pressure,
+            "xCO2": torch.ones_like(initial),
+            "dz": torch.full_like(initial, dz),
+        }
+        options = SimpleNamespace(
+            cp=torch.full_like(initial, cp), mean_mol_weight=saturation.mu, grav=3.711,
+        )
+        properties = SimpleNamespace(saturation_data=saturation, density=1167.0)
+        with patch("crane_functions.calc_alpha", return_value=alpha):
+            _, (condensed_mass,), warming, _, _, pressure_change, _ = calc_precip_rates(
+                atmosphere, initial, options, [properties], 1000.0,
+                ["xCO2"], 1.0, "CO2", 1.0, 1.0, torch.ones_like(initial), ["xCO2"],
+            )
+
+        for layer, (t0, partial_pressure, fraction) in enumerate(
+            zip(initial[0].tolist(), pressure[0].tolist(), alpha[0].tolist())
+        ):
+            with self.subTest(layer=layer):
+                initial_mass = partial_pressure * saturation.mu * dz / (Rgas_SI * t0)
+
+                def mass_at(temperature):
+                    vapor_at_saturation = (
+                        saturation.sat_pressure(temperature) * saturation.mu * dz
+                        / (Rgas_SI * temperature)
+                    )
+                    return fraction * max(0.0, initial_mass - vapor_at_saturation)
+
+                def energy_error(temperature):
+                    sensible = cp * initial_mass * (temperature - t0)
+                    return sensible - saturation.latent_heat(temperature) * mass_at(temperature)
+
+                reference = brentq(energy_error, t0, 215.0)
+                final_temperature = t0 + warming[0, layer].item()
+                mass = condensed_mass[0, layer].item()
+                self.assertAlmostEqual(final_temperature, reference, delta=2e-6)
+                self.assertAlmostEqual(mass, mass_at(reference), delta=1e-4)
+                released = saturation.latent_heat(final_temperature) * mass
+                sensible = cp * initial_mass * (final_temperature - t0)
+                energy_tolerance = cp * initial_mass * 1e-6 + 1e-7 * abs(sensible)
+                self.assertAlmostEqual(sensible, released, delta=energy_tolerance)
+
+        self.assertAlmostEqual(pressure_change.item(), -options.grav * condensed_mass.sum().item())
 
     def test_surface_evaporation_stops_at_bottom_layer_saturation(self):
         class Saturation:

@@ -878,33 +878,6 @@ def calc_precip_rate(atm, new_temps, options, condensate_properties, dt_dyn, ind
 #calculate the precipitation rate falling out of the column
 #k_cond in photochem should be set so that the vp0 follows the SVP(T0) (rh=1)
 #then we assume all precip falls out to bring the parcel to the SVP(Tprime)
-def calc_temperature_equilibrium_error(temp_guess, temp_initial, condensate_harp_key, bulk_condensate_key, condensate_properties, rh_condensation, rho_sat0_layer, dz_layer, cp_layer, air_mass_layer, alpha_layer):
-
-    if condensate_harp_key == "x" + bulk_condensate_key:
-        svp_guess = 1.0 * condensate_properties.saturation_data.sat_pressure(temp_guess)
-    else:
-        svp_guess = rh_condensation * condensate_properties.saturation_data.sat_pressure(temp_guess)
-        
-    rho_sat_guess = (svp_guess * condensate_properties.saturation_data.mu) / (Rgas_SI * temp_guess)
-    
-    # Theoretical mass that would condense if we reached full equilibrium
-    mass_condensed_guess = (rho_sat0_layer - rho_sat_guess) * dz_layer
-    L_guess = condensate_properties.saturation_data.latent_heat(temp_guess)
-    
-    # Calculate the expected heat bump, and multiply by alpha for the kinetic limitation
-    dT_expected = (L_guess * mass_condensed_guess) / (cp_layer * air_mass_layer)
-    dT_expected = dT_expected * alpha_layer 
-        
-    return temp_guess - temp_initial - dT_expected
-
-def calc_equilibrium_error_derivative(temp_guess, temp_initial, condensate_harp_key, bulk_condensate_key, condensate_properties, rh_condensation, rho_sat0_layer, dz_layer, cp_layer, air_mass_layer, alpha_layer):
-    step = 0.01
-    error_up = calc_temperature_equilibrium_error(temp_guess + step, temp_initial, condensate_harp_key, bulk_condensate_key, condensate_properties, rh_condensation, rho_sat0_layer, dz_layer, cp_layer, air_mass_layer, alpha_layer)
-    error_down = calc_temperature_equilibrium_error(temp_guess - step, temp_initial, condensate_harp_key, bulk_condensate_key, condensate_properties, rh_condensation, rho_sat0_layer, dz_layer, cp_layer, air_mass_layer, alpha_layer)
-    
-    return (error_up - error_down) / (2 * step)
-
-
 #we follow Manabe and Wethereld (1967) for the convective adjustment algorithm
 def do_convective_adjustment(atm, options, all_condensate_properties, dt_dyn, all_condensate_harp_keys, dTdt_rad, rh_condensation, Tmin, Tmax, bulk_condensate_key, pchem_k_cond, pchem_smooth_factor, kzz, main_condensate_key, main_condensate_properties, atm_before_rad_heating, harp_species_dict, pressure_dilution_factor, cp_model_list, species_mol_weights):
     tolerance = 1.01 # to avoid numerical issues
@@ -1072,42 +1045,85 @@ def do_convective_adjustment(atm, options, all_condensate_properties, dt_dyn, al
 
 
 
-def newton_raphson(
-    function_to_solve,
-    derivative_of_function,
-    initial_guess,
-    active_mask,
-    args=(),
-    tolerance=0.001,
-    max_iterations=50,
-    min_guess=None,
-    max_guess=None,
+def condensed_mass_at_temperature(temperature, saturation, target_rh, vapor_density, dz, alpha):
+    saturation_density = (
+        target_rh * saturation.sat_pressure(temperature) * saturation.mu
+        / (Rgas_SI * temperature)
+    )
+    return ((vapor_density - saturation_density) * dz).clamp_min(0.0) * alpha
+
+
+def solve_condensation_temperature(
+    initial_temperature, saturation, target_rh, vapor_density, dz,
+    heat_capacity, alpha, active_mask, condensate_key,
 ):
-    current_guess = initial_guess.clone()
-    
-    for step_number in range(max_iterations):
-        current_error = function_to_solve(current_guess, *args)
-        current_slope = derivative_of_function(current_guess, *args)
+    """Balance latent release and sensible warming in each condensing layer."""
+    def residual(temperature):
+        mass = condensed_mass_at_temperature(
+            temperature, saturation, target_rh, vapor_density, dz, alpha,
+        )
+        latent_warming = saturation.latent_heat(temperature) * mass / heat_capacity
+        return temperature - initial_temperature - latent_warming
 
-        safe_slope = torch.where(current_slope == 0, torch.ones_like(current_slope), current_slope)
-        next_guess = current_guess - (current_error / safe_slope)
+    temperature = initial_temperature
+    error = residual(temperature)
+    # The residual is divided by layer heat capacity. The absolute tolerance
+    # is in kelvin and the relative tolerance scales with the sensible warming.
+    absolute_tolerance = 1e-6
+    relative_tolerance = 1e-7
+    invalid_initial_error = ~torch.isfinite(error) | (error > absolute_tolerance)
+    if (active_mask & invalid_initial_error).any():
+        raise RuntimeError(f"Invalid initial condensation energy residual for {condensate_key}")
+    unresolved = active_mask & (error.abs() > absolute_tolerance)
+    if not unresolved.any():
+        return temperature
 
-        if min_guess is not None:
-            next_guess = torch.maximum(next_guess, min_guess)
-        if max_guess is not None:
-            next_guess = torch.minimum(next_guess, max_guess)
+    # Expand from the initial temperature until the residual changes sign.
+    # A frost point at fixed vapor pressure does not bound this solve, since
+    # the condensed mass depends on vapor density.
+    lower = initial_temperature
+    span = torch.where(unresolved, (-error).clamp_max(16.0), 0.0)
+    for _ in range(32):
+        upper = initial_temperature + span
+        upper_error = residual(upper)
+        if (unresolved & ~torch.isfinite(upper_error)).any():
+            raise RuntimeError(f"Nonfinite condensation energy residual for {condensate_key}")
+        needs_expansion = unresolved & (upper_error < 0)
+        if not needs_expansion.any():
+            break
+        span = torch.where(needs_expansion, 2 * span, span)
+    else:
+        raise RuntimeError(f"Could not bracket condensation energy equilibrium for {condensate_key}")
 
-        next_guess = torch.where(active_mask, next_guess, current_guess)
+    for iteration in range(90):
+        lower = torch.where(unresolved & (error < 0), temperature, lower)
+        upper = torch.where(unresolved & (error >= 0), temperature, upper)
+        trial = (lower + upper) / 2
+        # Periodic bisection guarantees progress. For Newton, sample toward
+        # the interior so the derivative stays local as the bracket narrows.
+        if iteration % 3 != 2:
+            nearby = torch.where(
+                error < 0, torch.minimum(upper, temperature + 0.01),
+                torch.maximum(lower, temperature - 0.01),
+            )
+            slope = (residual(nearby) - error) / (nearby - temperature)
+            newton = temperature - error / slope
+            inside_bracket = torch.isfinite(newton) & (newton > lower) & (newton < upper)
+            trial = torch.where(inside_bracket, newton, trial)
+        temperature = torch.where(unresolved, trial, temperature)
+        error = residual(temperature)
+        if (unresolved & ~torch.isfinite(error)).any():
+            raise RuntimeError(f"Nonfinite condensation energy residual for {condensate_key}")
+        tolerance = absolute_tolerance + relative_tolerance * (temperature - initial_temperature)
+        unresolved = unresolved & (error.abs() > tolerance)
+        if not unresolved.any():
+            return temperature
 
-        if torch.max(torch.abs(next_guess[active_mask] - current_guess[active_mask])) < tolerance:
-            return next_guess
-
-        current_guess = next_guess
-
-    return current_guess
-
-
-
+    max_error = error[unresolved].abs().max().item()
+    raise RuntimeError(
+        f"Condensation energy equilibrium did not converge for {condensate_key} "
+        f"(maximum residual divided by heat capacity: {max_error:.3g} K)"
+    )
 
 
 def calc_precip_rates(
@@ -1180,63 +1196,22 @@ def calc_precip_rates(
                 if condensate_harp_key == "x" + bulk_condensate_key
                 else rh_condensation
             )
-            max_equilibrium_temp = calc_Tfrost(
-                vp0 / target_rh,
-                condensate_properties.saturation_data,
-                Rgas_SI,
+            saturation = condensate_properties.saturation_data
+            final_equilibrium_temp = solve_condensation_temperature(
+                new_temps, saturation, target_rh, rho_sat0, dz,
+                cp_dry * air_mass_per_area, alpha, active_mask, condensate_harp_key,
             )
-            max_equilibrium_temp = torch.maximum(
-                new_temps, max_equilibrium_temp
-            )
-
-            layer_physics_args = (
-                new_temps,
-                condensate_harp_key,
-                bulk_condensate_key,
-                condensate_properties,
-                rh_condensation,
-                rho_sat0,
-                dz,
-                cp_dry,
-                air_mass_per_area,
-                alpha
-            )
-
-            final_equilibrium_temp = newton_raphson(
-                function_to_solve=calc_temperature_equilibrium_error,
-                derivative_of_function=calc_equilibrium_error_derivative,
-                initial_guess=new_temps,
-                active_mask=active_mask,
-                args=layer_physics_args,
-                min_guess=new_temps,
-                max_guess=max_equilibrium_temp,
-            )
-
-            if condensate_harp_key == "x" + bulk_condensate_key:
-                svp_final_equilibrium = 1.0 * condensate_properties.saturation_data.sat_pressure(final_equilibrium_temp)
-            else:
-                svp_final_equilibrium = rh_condensation * condensate_properties.saturation_data.sat_pressure(final_equilibrium_temp)
-
-            rho_sat_final_equilibrium = (
-                svp_final_equilibrium * condensate_properties.saturation_data.mu
-            ) / (Rgas_SI * final_equilibrium_temp)
-
-            mass_condensed_theoretical = torch.clamp(
-                (rho_sat0 - rho_sat_final_equilibrium) * dz,
-                min=0.0,
+            condensed_mass = condensed_mass_at_temperature(
+                final_equilibrium_temp, saturation, target_rh, rho_sat0, dz, alpha,
             )
             mass_condensed_actual = torch.where(
-                active_mask,
-                mass_condensed_theoretical * alpha,
-                torch.zeros_like(mass_condensed_theoretical)
+                active_mask, condensed_mass, torch.zeros_like(condensed_mass),
             )
 
             amd_accumulated = mass_condensed_actual.sum().item()
             amd_layer = mass_condensed_actual
 
-            latent_heat_actual = condensate_properties.saturation_data.latent_heat(
-                final_equilibrium_temp
-            )
+            latent_heat_actual = saturation.latent_heat(final_equilibrium_temp)
             temperature_gain = torch.where(
                 active_mask,
                 final_equilibrium_temp - new_temps,
