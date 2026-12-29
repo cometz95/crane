@@ -86,9 +86,18 @@ def generate_cases(args):
         temperature, profile_case = STARTING_STATES[co2, h2]
         profile_name = f"case{profile_case}_CO2_{co2_label}_SO2_2e0_aero_0.1um_H2_{h2}_scale_1.0"
         profile = required_file(profiles / profile_name / f"atmosphere_intermediate_{profile_name}.txt")
-        aerosol_files = (f"h2so4_mieparams_r{radius:g}um.txt", f"s8_mieparams_r{radius:g}um.txt")
-        for name in aerosol_files:
-            required_file(inputs / name)
+        # Crane indexes opacity files by the position of the corresponding species.
+        species_opacities = {
+            "CO2": "",
+            "H2O": "",
+            gas: "",
+            "H2": "",
+            "S8aer": f"s8_mieparams_r{radius:g}um.txt",
+            "H2SO4aer": f"h2so4_mieparams_r{radius:g}um.txt",
+        }
+        for name in species_opacities.values():
+            if name:
+                required_file(inputs / name)
 
         cfg = deepcopy(template)
         cfg["case_name"] = case_dir.name
@@ -103,9 +112,9 @@ def generate_cases(args):
             CO2=co2, H2=H2_ON_PRESSURES[co2] if h2 == "on" else args.h2_off_pa * 10,
         )
         cfg["photochem_surface_fluxes"] = {gas: f"{flux:.1e}"}
-        gas_species = ["CO2", "H2O", gas, "H2", "S8aer", "H2SO4aer"]
         cfg["species"].update(
-            pchem_species=gas_species, harp_species=[f"x{name}" for name in gas_species],
+            pchem_species=list(species_opacities),
+            harp_species=[f"x{name}" for name in species_opacities],
             condensate_harp_key=f"x{gas}", condensate_name=f"{gas}aer",
         )
         cfg["runtime"].update(
@@ -118,7 +127,9 @@ def generate_cases(args):
             rt_settings_yaml=str(runtime_case / f"amars-ck_{gas}.yaml"),
             photochem_rxn_file=str(runtime_inputs / "zahnle_amars.yaml"),
             pchem_sun_spectrum_file=str(runtime_inputs / "Sun_3.5Ga.txt"),
-            species_opacity_files_list=["", "", "", ""] + [str(runtime_inputs / name) for name in aerosol_files],
+            species_opacity_files_list=[
+                str(runtime_inputs / name) if name else "" for name in species_opacities.values()
+            ],
             cia_opacity_files_list=[str(runtime_inputs / name) for name in ("CO2-CO2_2018.cia", "CO2-H2_2018.cia")],
             out_filename=str(runtime_case / "out.nc"),
         )

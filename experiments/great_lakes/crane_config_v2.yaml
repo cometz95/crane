@@ -51,7 +51,7 @@ filenames:
   photo_settings_yaml: settings.yaml
   rt_settings_yaml: amars-ck_SO2.yaml
   photochem_rxn_file: zahnle_amars.yaml
-  species_opacity_files_list: ['', '', '', '', h2so4_mieparams_r0.1um.txt, s8_mieparams_r0.1um.txt]
+  species_opacity_files_list: ['', '', '', '', s8_mieparams_r0.1um.txt, h2so4_mieparams_r0.1um.txt]
   cia_opacity_files_list: [CO2-CO2_2018.cia, CO2-H2_2018.cia]
   pchem_sun_spectrum_file: Sun_3.5Ga.txt
   out_filename: out.nc
