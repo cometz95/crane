@@ -6,6 +6,7 @@ import shutil
 
 from amars_rt import RadiationModelOptions
 from crane_functions import compute_molecules_per_particle, make_radius_dict, load_particle_info
+from photochem_utils import prepare_photochem_mechanism
 
 def load_config(yaml_file):
     with open(yaml_file, "r") as f:
@@ -131,6 +132,7 @@ def initialize_from_config(config_path):
 
     keys_to_init = ['CO2', 'H2', 'H2O'] + particles_with_new_radius
 
+    photochem_rxn_file = prepare_photochem_mechanism(photochem_rxn_file, runtime["rundir"], case_name)
     radius_dict = make_radius_dict(photochem_rxn_file, particles_with_new_radius, default_aero_radius, aero_new_radius)
     molec_per_particle_dict = compute_molecules_per_particle(photochem_rxn_file, radius_dict)
     condensate_properties = load_particle_info(condensate_name, photochem_rxn_file)

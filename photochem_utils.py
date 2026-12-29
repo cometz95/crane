@@ -28,6 +28,72 @@ import os
 import contextlib
 import tempfile
 
+
+def thermo_reference_segment(thermo):
+    """Find the fit interval used at the standard reference temperature."""
+    edges = thermo["temperature-ranges"]
+    return next(
+        ((lower, upper, row) for lower, upper, row in zip(edges, edges[1:], thermo["data"])
+         if lower <= 298.15 < upper),
+        None,
+    )
+
+
+def prepare_photochem_mechanism(source, run_directory, case_name):
+    """Update inherited Zahnle gas fits while preserving the case's chemistry."""
+    try:
+        from photochem import zahnle_earth
+        from photochem.utils import check_thermo_continuity, make_thermo_continuous
+    except ImportError as exc:
+        raise RuntimeError("AMARS requires Photochem 0.9.3") from exc
+
+    with open(source) as stream:
+        mechanism = yaml.safe_load(stream)
+    with open(zahnle_earth) as stream:
+        zahnle_species = {species["name"]: species for species in yaml.safe_load(stream)["species"]}
+
+    updated = []
+    for species in mechanism["species"]:
+        thermo = species.get("thermo")
+        upstream = zahnle_species.get(species["name"], {})
+        upstream_thermo = upstream.get("thermo")
+        if (
+            species.get("condensate")
+            or not thermo or not upstream_thermo
+            or species.get("composition") != upstream.get("composition")
+            or thermo["model"] != upstream_thermo["model"]
+        ):
+            continue
+        current_segment = thermo_reference_segment(thermo)
+        upstream_segment = thermo_reference_segment(upstream_thermo)
+        # Identify the inherited reference fit that predates Zahnle's
+        # separate low-temperature segment.
+        if (
+            current_segment and upstream_segment
+            and current_segment[0] < upstream_segment[0]
+            and current_segment[1:] == upstream_segment[1:]
+        ):
+            species["thermo"] = upstream_thermo
+            updated.append(species["name"])
+
+    corrections = []
+    if check_thermo_continuity(mechanism):
+        mechanism, corrections = make_thermo_continuous(mechanism)
+    if not updated and not corrections:
+        return source
+
+    destination = os.path.join(
+        run_directory, f"{case_name}.{os.path.basename(source)}.photochem-0.9.3.yaml"
+    )
+    with open(destination, "w") as stream:
+        yaml.safe_dump(mechanism, stream, sort_keys=False)
+    print(
+        f"Wrote {destination} with {len(updated)} upstream Zahnle gas fits "
+        f"and {len(corrections)} additional fit continuity adjustments"
+    )
+    return destination
+
+
 @contextlib.contextmanager
 def suppress_fortran_output():
     """Suppress stdout/stderr at the OS file descriptor level (works for Fortran)."""
@@ -309,7 +375,7 @@ def clear_bulk_particle_from_initial_state(x_atm_all, bulk_condensate_key):
     x_atm_all[particle] = torch.zeros_like(x_atm_all[particle])
 
 
-def close_bulk_condensate_boundary(pc, bulk_condensate_key):
+def close_bulk_condensate_boundary(pc, bulk_condensate_key, input_profile):
     """Let AMARS, rather than a fixed-pressure boundary, move bulk mass."""
     if not bulk_condensate_key:
         return
@@ -322,7 +388,7 @@ def close_bulk_condensate_boundary(pc, bulk_condensate_key):
         )
 
     species_index = species_names.index(species)
-    input_bottom_density = pc.var.usol_init[species_index, 0]
+    input_bottom_density = input_profile[species][0] * input_profile["den"][0]
 
     # Photochem applies a pressure boundary while constructing the model,
     # overwriting the input bottom cell. Restore that cell before changing the
@@ -399,7 +465,6 @@ def run_photochem_onestep_andplot(
 
         pc.var.verbose = 1
         pc.var.atol = 1e-18
-        pc.var.autodiff = True
         pc.var.upwind_molec_diff = True
 
         configure_particle_condensation(
@@ -409,7 +474,7 @@ def run_photochem_onestep_andplot(
             pchem_smooth_factor,
             amars_condensate_keys,
         )
-        close_bulk_condensate_boundary(pc, bulk_condensate_key)
+        close_bulk_condensate_boundary(pc, bulk_condensate_key, photo_atm_data)
 
         surface_fluxes_before, _ = pc.gas_fluxes()
         initial_state = pc.wrk.usol
@@ -417,13 +482,13 @@ def run_photochem_onestep_andplot(
             # The pressure boundary can reset the bottom cell before integration.
             # This signed column exchange is in molecules/cm², separate from fluxes.
             species_names = list(pc.dat.species_names[:pc.dat.nq])
-            input_state = pc.var.usol_init
             bottom_width_cm = 2 * (pc.var.z[0] - pc.var.bottom_atmos)
             initial_exchange = {}
             for species in initial_boundary_exchange:
                 index = species_names.index(species)
+                input_bottom_density = photo_atm_data[species][0] * photo_atm_data["den"][0]
                 initial_exchange[species] = (
-                    initial_state[index, 0] - input_state[index, 0]
+                    initial_state[index, 0] - input_bottom_density
                 ) * bottom_width_cm
 
         output_times = np.array([dt_photo]) if forecast_output is None else forecast_output["times"]
@@ -534,7 +599,6 @@ def run_photochem_init(x_atm_all, options, photo_binary_filename, photo_intermed
 
     pc.var.verbose = 1
     pc.var.atol = 1e-18
-    pc.var.autodiff = True
     pc.var.upwind_molec_diff = True
 
     # Change particle free params
@@ -1065,13 +1129,13 @@ def update_p_dens(
         pchem_sun_spectrum_file,
         photo_intermediate_filename
     )
-    close_bulk_condensate_boundary(pc, bulk_condensate_key)
+    photo_atm_data = load_atmosphere_file(photo_intermediate_filename)
+    close_bulk_condensate_boundary(pc, bulk_condensate_key, photo_atm_data)
 
     p_pchem = pc.wrk.pressure
     #dens_hydro = pc.wrk.pressure/(pc.var.temperature * kb_cgs)
     dens_hydro = pc.wrk.density
 
-    photo_atm_data = load_atmosphere_file(photo_intermediate_filename)
     photo_alt_grid = photo_atm_data["alt"]
 
     new_p_on_atm = np.interp(atm['alt'].squeeze().numpy()/1000,

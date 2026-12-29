@@ -1,5 +1,11 @@
 # AMARS numerical options
 
+## Photochem version
+
+Use Photochem `0.9.3` with `photochem_clima_data` `0.3.4`. Keep the AMARS network in `filenames.photochem_rxn_file`. Crane takes updated gas thermodynamic fits from the packaged Zahnle mechanism for species that share the legacy reference fit at 298.15 K. It applies Photochem's `make_thermo_continuous` to any remaining discontinuous gas fits and writes the resulting mechanism in `runtime.rundir`. The case's species, reaction rates, particles and saturation data are preserved. The original mechanism file remains available for reproducing earlier runs.
+
+## Runtime controls
+
 Set these controls in the case YAML's existing `runtime` block.
 
 ```yaml

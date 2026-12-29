@@ -89,18 +89,13 @@ class CondensationOperatorEnergyTests(unittest.TestCase):
         )
 
     def test_bulk_condensate_uses_closed_photochem_boundary(self):
-        initial_density = 12.0
+        starting_profile = {"den": [15.0, 10.0], "CO2": [0.8, 0.8]}
 
         class PhotochemStub:
             def __init__(self):
                 self.dat = SimpleNamespace(
                     nq=2,
                     species_names=["CO2", "H2O"],
-                )
-                self.var = SimpleNamespace(
-                    usol_init=torch.tensor(
-                        [[initial_density, 8.0], [2.0, 1.0]]
-                    ).numpy()
                 )
                 self.wrk = SimpleNamespace(
                     usol=torch.tensor(
@@ -113,10 +108,10 @@ class CondensationOperatorEnergyTests(unittest.TestCase):
                 self.boundary_call = (species, bc_type, flux)
 
         pc = PhotochemStub()
-        close_bulk_condensate_boundary(pc, "CO2")
+        close_bulk_condensate_boundary(pc, "CO2", starting_profile)
 
         self.assertEqual(pc.boundary_call, ("CO2", "flux", 0.0))
-        self.assertEqual(pc.wrk.usol[0, 0], initial_density)
+        self.assertEqual(pc.wrk.usol[0, 0], 12.0)
         self.assertEqual(pc.wrk.usol[0, 1], 8.0)
 
     def test_amars_condensates_are_disabled_only_in_photochem(self):
