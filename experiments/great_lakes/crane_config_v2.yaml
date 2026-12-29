@@ -1,0 +1,91 @@
+case_name: nom
+
+radiation_options:
+  ncol: 1
+  nlyr: 80
+  nstr: 4
+  grav: 3.711
+  mean_mol_weight: 0.044
+  cp: 658.0
+  aerosol_scale_factors: [1.0, 1.0]
+  cSurf_dry: 5000000
+  kappa: 2.0e-3
+  surf_sw_albedo: 0.2
+  sr_sun: 2.92842e-5
+  btemp0: 275.0
+  ttemp0: 140.0
+  solar_temp: 5772.0
+  lum_scale: 0.175
+  nspecies: 6
+  coszen: 1.0
+  nswbin: 500
+  pbot: 1.33
+  nmom: 4
+  rho_rt_cutoff: 1.0e-5
+
+atmosphere_settings:
+  Tsurf_init: 275.0
+  Tmin_upper: 190.0
+  dyn_T_cutoff: 130000.0
+  upper_init_lapserate: 0.0
+  kzz: 3.0e+5
+  default_aero_radius: 1.0e-5
+  aero_new_radius: 1.0e-5
+  particles_with_new_radius: [H2SO4aer_r, S8aer_r]
+  Tmin: 100.0
+  Tmax: 400.0
+  gen_new_init_atm: false
+  pchem_start_file: ''
+  pchem_nlyr: 80
+  pchem_k_cond: 10000.0
+  pchem_k_evap: 0.0
+  pchem_smooth_factor: 10.0
+
+cia_tempgrid:
+  Tref: 200.0
+  T_plusminus: 100.0
+  Tpoints: 5
+  gen_new_cia_cktables: true
+
+filenames:
+  photo_settings_yaml: settings.yaml
+  rt_settings_yaml: amars-ck_SO2.yaml
+  photochem_rxn_file: zahnle_amars.yaml
+  species_opacity_files_list: ['', '', '', '', h2so4_mieparams_r0.1um.txt, s8_mieparams_r0.1um.txt]
+  cia_opacity_files_list: [CO2-CO2_2018.cia, CO2-H2_2018.cia]
+  pchem_sun_spectrum_file: Sun_3.5Ga.txt
+  out_filename: out.nc
+
+runtime:
+  do_plot: false
+  rundir: ''
+  outdir_name: outputs
+  dt_dyn_init: 0.01
+  t_lim: 31536000000.0  # 1000 model years
+  writeout_step: 1
+  merge_step: 10
+  dyn_timestep_safety_factor: 1
+  running_batches_from_template: false
+  opacity_dir_name: ''
+  load_from_checkpoint: false
+
+species:
+  pchem_species: [CO2, H2O, SO2, H2, S8aer, H2SO4aer]
+  harp_species: [xCO2, xH2O, xSO2, xH2, xS8aer, xH2SO4aer]
+  condensate_harp_key: xSO2
+  condensate_name: SO2aer
+  rh_condensation: 0.7
+  bulk_condensate_key: CO2
+
+chemical_switching:
+  times_to_switch: [3153600000000, 31536000000000]
+  do_switching_pchem_bc: false
+  photo_settings_yaml_filenames: [settings.yaml, settings2.yaml]
+
+photochem_surface_pressures:
+  CO2: 4.5e+6
+  H2O: 1.0e+6
+  H2: 1.0
+
+photochem_surface_fluxes:
+  SO2: 2.0e+1
