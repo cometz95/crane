@@ -1,14 +1,36 @@
 CRANE (Chemistry and Radiation in Atmospheres with Nonlinear Evolution)
 
--photochem works with conda environment
--pyharp is independent of environment, just need to  pip install pyharp
+Environment setup (Linux x86_64 CPU, including Cloudy and Great Lakes)
 
-verions:
+Install Conda, Mamba, or Micromamba, then run this once from the checkout:
 
-pyharp: 1.6.8
+    ./scripts/setup_env.sh --install-hook
+
+This creates a dedicated .env with Python 3.13, Photochem 0.9.3,
+photochem_clima_data 0.3.4, PyHARP 1.7.6, DISORT 1.3.3, CPU PyTorch 2.7.1,
+and the dependencies in environment.yml and requirements.txt. Existing
+environments are left intact. Allow several GB for the runtime and caches.
+
+After this one-time command, git pull checks the dependency files and updates
+the environment when they change. Rebases are supported too. Git does not
+activate downloaded hooks automatically: run setup in each new clone.
+Existing custom hooks are preserved and need manual chaining.
+
+    .env/bin/python amars.py /path/to/config.yaml
+    .env/bin/python scripts/check_env.py
+
+Use --prefix /path/to/crane-env for another environment directory.
+Set AMARS_CONDA_EXE=/path/to/conda when Conda is not on PATH.
+Without --install-hook, setup is manual. To disable automatic updates:
+
+    git config --local --unset core.hooksPath
+
+The environment pins software, not case inputs. Opacity tables, starting
+profiles, and separate writable run directories are still required. Record
+the effective YAML and versions with results. Setup does not restart running
+simulations; keep their environments fixed until they have finished.
+
 https://github.com/chengcli/pyharp/
-
-photochem: 0.6.2
 https://github.com/Nicholaswogan/photochem
 
 

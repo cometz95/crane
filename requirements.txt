@@ -1,0 +1,6 @@
+# Python additions to environment.yml; Photochem is installed by Conda.
+# Explicit +cpu prevents a multi-gigabyte CUDA installation on CPU workers.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.7.1+cpu
+pydisort==1.3.3
+pyharp==1.7.6

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repo_dir=$(git rev-parse --show-toplevel)
+if ! "$repo_dir/scripts/setup_env.sh" --if-needed; then
+    echo "Git updated the checkout, but AMARS environment setup failed." >&2
+    echo "Run ./scripts/setup_env.sh before running the model." >&2
+    exit 1
+fi
