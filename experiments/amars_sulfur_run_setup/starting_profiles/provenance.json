@@ -1,0 +1,231 @@
+{
+  "description": "Cloudy climate-rebalanced starts, accepted after the initial transient with small residual drift and a settled water cycle. Not an exact chemical or radiative equilibrium claim.",
+  "date": "2026-12-31",
+  "solver_commit": "b14a4809ec3dc042b85e1752bb41bef4b101f312",
+  "archived_profile_commit": "2deea96",
+  "runtime": {
+    "Photochem": "0.9.3",
+    "photochem_clima_data": "0.3.4",
+    "PyHARP": "1.7.6",
+    "PyTorch": "2.7.1+cpu",
+    "python": "3.13.18"
+  },
+  "settings": {
+    "climate_layers": 80,
+    "Photochem_layers": 80,
+    "max_dyn_timestep_seconds": 10000,
+    "bulk_condensation_mass_error_kg_m2": 0.1,
+    "photochem_every_steps": 1,
+    "upper_relaxation_layers": 0,
+    "photochem_threads": 1,
+    "SO2_background_flux_molecules_cm2_s": 2,
+    "H2S_background_flux_molecules_cm2_s": 2
+  },
+  "acceptance": "Late two-week trends, with practical thermal/profile, pressure, and water-cycle criteria. Exact tolerances and residual trends are recorded for each case.",
+  "profiles": {
+    "114": {
+      "profile": "starting_profiles/case114_CO2_2e6_SO2_2e0_aero_0.1um_H2_off_scale_1.0/atmosphere_intermediate_case114_CO2_2e6_SO2_2e0_aero_0.1um_H2_off_scale_1.0.txt",
+      "coupled_checkpoint": "starting_profiles/case114_CO2_2e6_SO2_2e0_aero_0.1um_H2_off_scale_1.0/coupled-checkpoint.nc",
+      "surface_temperature_K": 225.5181172516557,
+      "rebalance_model_age_seconds": 5393327.514957664,
+      "five_minute_wall_intervals": 2,
+      "surface_ice_reservoirs_kg_m2": {
+        "CO2": 0.0,
+        "H2O": 0.0,
+        "SO2": 0.0
+      },
+      "profile_sha256": "5b29a4ba52510829e68e79f34597349056b78e431a4dd8ca3f79ce13b3f65bc7",
+      "checkpoint_sha256": "30462fbf08473de7bce5264992431e7cf143ec4c84bb1a819e4ae4c0cbf9d717",
+      "archived_profile_sha256": "74cc33b413709eba0a9c2d47b09a5ae88ec840f265074c8fa2cef701a0c8ca9d",
+      "late_drift_checks": {
+        "passing": true,
+        "age_seconds": 5393327.514957664,
+        "late_window_seconds": 1205519.3599622715,
+        "surface_temperature_K": 225.5181172516557,
+        "surface_trend_K_day": -0.003348769705321481,
+        "co2_bottom_pressure_Pa": 162562.49670861213,
+        "co2_relative_span": 0.0010485692757822172,
+        "mean_net_toa_W_m2": -0.17846213336299785,
+        "max_material_profile_trend_K_day": 0.011264909891594448,
+        "mean_water_precip_kg_m2_s": 1.1414731713451803e-07,
+        "water_cycle_relative_change": 0.00865112987911113,
+        "criteria": {
+          "surface_trend_K_day": 0.01,
+          "material_profile_trend_K_day": 0.02,
+          "co2_relative_span": 0.01,
+          "water_cycle_change": 0.1
+        }
+      }
+    },
+    "109": {
+      "profile": "starting_profiles/case109_CO2_5e5_SO2_2e0_aero_0.1um_H2_on_scale_1.0/atmosphere_intermediate_case109_CO2_5e5_SO2_2e0_aero_0.1um_H2_on_scale_1.0.txt",
+      "coupled_checkpoint": "starting_profiles/case109_CO2_5e5_SO2_2e0_aero_0.1um_H2_on_scale_1.0/coupled-checkpoint.nc",
+      "surface_temperature_K": 261.1398972530006,
+      "rebalance_model_age_seconds": 8352133.363233836,
+      "five_minute_wall_intervals": 2,
+      "surface_ice_reservoirs_kg_m2": {
+        "CO2": 0.0,
+        "H2O": 0.0,
+        "SO2": 0.0
+      },
+      "profile_sha256": "24bf51fcc8f17916908e780039676ab619fb5a0dc211f3eaa8a861362dd2ffac",
+      "checkpoint_sha256": "7016182fc32c0b427a592a54e7211604cdd06270716c1cf38d27dfe651dde244",
+      "archived_profile_sha256": "1cf685b9e2b4bf8e99a9965ac556203123538b4caa8e43c984fe29c9d2bdc66b",
+      "late_drift_checks": {
+        "passing": true,
+        "age_seconds": 8352133.363233836,
+        "late_window_seconds": 1200000.0,
+        "surface_temperature_K": 261.1398972530006,
+        "surface_trend_K_day": 0.0005252942396054624,
+        "co2_bottom_pressure_Pa": 47609.35104221348,
+        "co2_relative_span": 0.00029614354782118936,
+        "mean_net_toa_W_m2": 0.49937349567896694,
+        "max_material_profile_trend_K_day": 0.0018028098199992686,
+        "mean_water_precip_kg_m2_s": 3.304947851371971e-06,
+        "water_cycle_relative_change": 0.001800026021597174,
+        "criteria": {
+          "surface_trend_K_day": 0.01,
+          "material_profile_trend_K_day": 0.02,
+          "co2_relative_span": 0.01,
+          "water_cycle_change": 0.1
+        }
+      }
+    },
+    "110": {
+      "profile": "starting_profiles/case110_CO2_5e5_SO2_2e0_aero_0.1um_H2_off_scale_1.0/atmosphere_intermediate_case110_CO2_5e5_SO2_2e0_aero_0.1um_H2_off_scale_1.0.txt",
+      "coupled_checkpoint": "starting_profiles/case110_CO2_5e5_SO2_2e0_aero_0.1um_H2_off_scale_1.0/coupled-checkpoint.nc",
+      "surface_temperature_K": 219.725057925529,
+      "rebalance_model_age_seconds": 7180000.0,
+      "five_minute_wall_intervals": 2,
+      "surface_ice_reservoirs_kg_m2": {
+        "CO2": 0.0,
+        "H2O": 0.0,
+        "SO2": 0.0
+      },
+      "profile_sha256": "3b5ef16d188dcdd4e6e9b4c2cfa19c66b58b6caf0dffb8927799002c9f029202",
+      "checkpoint_sha256": "cdcac0be905c98f2bbfd73a6f1340541f34feb5cffc5b3300d150536f4a5027a",
+      "archived_profile_sha256": "fff193bbc5c3b018376c1eb747f9eff84199a356e59b16ba79bc2c8d3e593722",
+      "late_drift_checks": {
+        "passing": true,
+        "age_seconds": 7180000.0,
+        "late_window_seconds": 1200000.0,
+        "surface_temperature_K": 219.725057925529,
+        "surface_trend_K_day": 4.9352576871327736e-05,
+        "co2_bottom_pressure_Pa": 55370.689283978936,
+        "co2_relative_span": 0.0004446878832678204,
+        "mean_net_toa_W_m2": 0.09318752059203858,
+        "max_material_profile_trend_K_day": 0.0014619473952108535,
+        "mean_water_precip_kg_m2_s": 5.6230543454787506e-08,
+        "water_cycle_relative_change": 0.0002383789565818731,
+        "criteria": {
+          "surface_trend_K_day": 0.01,
+          "material_profile_trend_K_day": 0.02,
+          "co2_relative_span": 0.01,
+          "water_cycle_change": 0.1
+        }
+      }
+    },
+    "111": {
+      "profile": "starting_profiles/case111_CO2_1e6_SO2_2e0_aero_0.1um_H2_on_scale_1.0/atmosphere_intermediate_case111_CO2_1e6_SO2_2e0_aero_0.1um_H2_on_scale_1.0.txt",
+      "coupled_checkpoint": "starting_profiles/case111_CO2_1e6_SO2_2e0_aero_0.1um_H2_on_scale_1.0/coupled-checkpoint.nc",
+      "surface_temperature_K": 261.0972250843554,
+      "rebalance_model_age_seconds": 5379036.610415872,
+      "five_minute_wall_intervals": 2,
+      "surface_ice_reservoirs_kg_m2": {
+        "CO2": 0.0,
+        "H2O": 0.0,
+        "SO2": 0.0
+      },
+      "profile_sha256": "4327636e0e63c0c1036bc78b1ccf0c92d810aba21cf8380af467c451d3e9c57d",
+      "checkpoint_sha256": "b720fb66639d9b200a62151b3dd947c1760a8c8035ebe0a580afe75335bce249",
+      "archived_profile_sha256": "30bf612cf2b06e5eee7e835465ad9d3b4dfc0d7289d3e73c4460dca8b6d5b8d7",
+      "late_drift_checks": {
+        "passing": true,
+        "age_seconds": 5379036.610415872,
+        "late_window_seconds": 1200000.0,
+        "surface_temperature_K": 261.0972250843554,
+        "surface_trend_K_day": 0.0003370072888223005,
+        "co2_bottom_pressure_Pa": 99486.15170694623,
+        "co2_relative_span": 0.0002773817138052256,
+        "mean_net_toa_W_m2": 0.6824984149907966,
+        "max_material_profile_trend_K_day": 0.0031179781146792717,
+        "mean_water_precip_kg_m2_s": 3.470177765217809e-06,
+        "water_cycle_relative_change": 0.0021197479523859916,
+        "criteria": {
+          "surface_trend_K_day": 0.01,
+          "material_profile_trend_K_day": 0.02,
+          "co2_relative_span": 0.01,
+          "water_cycle_change": 0.1
+        }
+      }
+    },
+    "112": {
+      "profile": "starting_profiles/case112_CO2_1e6_SO2_2e0_aero_0.1um_H2_off_scale_1.0/atmosphere_intermediate_case112_CO2_1e6_SO2_2e0_aero_0.1um_H2_off_scale_1.0.txt",
+      "coupled_checkpoint": "starting_profiles/case112_CO2_1e6_SO2_2e0_aero_0.1um_H2_off_scale_1.0/coupled-checkpoint.nc",
+      "surface_temperature_K": 222.99531236027772,
+      "rebalance_model_age_seconds": 5418510.212411521,
+      "five_minute_wall_intervals": 2,
+      "surface_ice_reservoirs_kg_m2": {
+        "CO2": 0.0,
+        "H2O": 0.0,
+        "SO2": 0.0
+      },
+      "profile_sha256": "c4863a29678b9ff8341c450db2839a06c8eaf1e845d6f6c83be54c1c6f3857ec",
+      "checkpoint_sha256": "d6216b4b054056c3073b352273b21fbbb51bc7dbf948c3f6ff76c5635e85c65f",
+      "archived_profile_sha256": "70b1ca12a35999665a1e3572f64949f9d20648cee06a4cb1bd85be36015fff79",
+      "late_drift_checks": {
+        "passing": true,
+        "age_seconds": 5418510.212411521,
+        "late_window_seconds": 1200000.0,
+        "surface_temperature_K": 222.99531236027772,
+        "surface_trend_K_day": 0.0001662783910658198,
+        "co2_bottom_pressure_Pa": 109223.63584027755,
+        "co2_relative_span": 0.000653566979019196,
+        "mean_net_toa_W_m2": 0.09535538948510291,
+        "max_material_profile_trend_K_day": 0.0022522978654466955,
+        "mean_water_precip_kg_m2_s": 8.375168581943037e-08,
+        "water_cycle_relative_change": 0.0007849730881195592,
+        "criteria": {
+          "surface_trend_K_day": 0.01,
+          "material_profile_trend_K_day": 0.02,
+          "co2_relative_span": 0.01,
+          "water_cycle_change": 0.1
+        }
+      }
+    },
+    "113": {
+      "profile": "starting_profiles/case113_CO2_2e6_SO2_2e0_aero_0.1um_H2_on_scale_1.0/atmosphere_intermediate_case113_CO2_2e6_SO2_2e0_aero_0.1um_H2_on_scale_1.0.txt",
+      "coupled_checkpoint": "starting_profiles/case113_CO2_2e6_SO2_2e0_aero_0.1um_H2_on_scale_1.0/coupled-checkpoint.nc",
+      "surface_temperature_K": 261.1503309305651,
+      "rebalance_model_age_seconds": 5320000.0,
+      "five_minute_wall_intervals": 2,
+      "surface_ice_reservoirs_kg_m2": {
+        "CO2": 0.0,
+        "H2O": 0.0,
+        "SO2": 0.0
+      },
+      "profile_sha256": "efcdbe92385a1c3d453594e80e0a75338c194d6aa43df45f1075469dd2ca58fa",
+      "checkpoint_sha256": "f2a70e2c46a50313c6c06b4ec9e07a1b4127b5566241520749372ee017c3cd97",
+      "archived_profile_sha256": "d461828fc0205f873de35f0e7ae921ad103455c5252b595f8422e8d648318070",
+      "late_drift_checks": {
+        "passing": true,
+        "age_seconds": 5320000.0,
+        "late_window_seconds": 1200000.0,
+        "surface_temperature_K": 261.1503309305651,
+        "surface_trend_K_day": 3.7211772422535953e-05,
+        "co2_bottom_pressure_Pa": 151515.56830840895,
+        "co2_relative_span": 0.00020875899989527283,
+        "mean_net_toa_W_m2": 0.6507050277682636,
+        "max_material_profile_trend_K_day": 0.0036846184767669768,
+        "mean_water_precip_kg_m2_s": 3.568025565914322e-06,
+        "water_cycle_relative_change": 0.0019057717897074155,
+        "criteria": {
+          "surface_trend_K_day": 0.01,
+          "material_profile_trend_K_day": 0.02,
+          "co2_relative_span": 0.01,
+          "water_cycle_change": 0.1
+        }
+      }
+    }
+  }
+}

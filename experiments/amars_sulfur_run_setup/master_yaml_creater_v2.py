@@ -19,12 +19,12 @@ FLUX_GASES = ("SO2", "H2S")
 DEFAULT_FLUXES = (2e8, 2e10, 2e12, 2e14, 2e16)  # molecules/cm²/s
 ERUPTION_SHUTOFF_SECONDS = {2e16: 315400000, 2e15: 3154000000}
 STARTING_STATES = {
-    (5e5, "on"): (261.37, 109),
-    (5e5, "off"): (219.834, 110),
-    (1e6, "on"): (261.457, 111),
-    (1e6, "off"): (223.121, 112),
-    (1.5e6, "on"): (261.531, 113),
-    (1.5e6, "off"): (225.763, 114),
+    (5e5, "on"): (261.1398972530006, 109),
+    (5e5, "off"): (219.725057925529, 110),
+    (1e6, "on"): (261.0972250843554, 111),
+    (1e6, "off"): (222.99531236027772, 112),
+    (1.5e6, "on"): (261.1503309305651, 113),
+    (1.5e6, "off"): (225.5181172516557, 114),
 }
 
 
@@ -122,7 +122,7 @@ def generate_cases(args):
         cfg["photochem_surface_pressures"].update(
             CO2=co2, H2=H2_ON_PRESSURES[co2] if h2 == "on" else args.h2_off_pa * 10,
         )
-        cfg["photochem_surface_fluxes"] = {gas: f"{flux:.1e}"}
+        cfg["photochem_surface_fluxes"] = {"SO2": "2.0e0", "H2S": "2.0e0", gas: f"{flux:.1e}"}
         cfg["species"].update(
             pchem_species=list(species_opacities),
             harp_species=[f"x{name}" for name in species_opacities],
