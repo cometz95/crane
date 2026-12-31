@@ -10,7 +10,9 @@ import shutil
 import yaml
 
 
-TEMPLATE = Path(__file__).with_name("crane_config_v2.yaml")
+SETUP_DIR = Path(__file__).resolve().parent
+TEMPLATE = SETUP_DIR / "crane_config_v2.yaml"
+BUNDLED_PROFILES = SETUP_DIR / "starting_profiles"
 CO2_PRESSURES = (5e5, 1e6, 1.5e6)  # dyn/cm²
 H2_ON_PRESSURES = {5e5: 105000.0, 1e6: 47625.0, 1.5e6: 28845.0}
 FLUX_GASES = ("SO2", "H2S")
@@ -36,6 +38,12 @@ def required_file(path):
     return path
 
 
+def starting_profile(profiles, co2, h2):
+    _, case_number = STARTING_STATES[co2, h2]
+    name = f"case{case_number}_CO2_{pressure_label(co2)}_SO2_2e0_aero_0.1um_H2_{h2}_scale_1.0"
+    return profiles / name / f"atmosphere_intermediate_{name}.txt"
+
+
 def radiation_config(template, input_dir, runtime_inputs, runtime_case):
     radiation = deepcopy(template)
     for name, entry in radiation["opacities"].items():
@@ -59,6 +67,10 @@ def radiation_config(template, input_dir, runtime_inputs, runtime_case):
 def generate_cases(args):
     inputs = args.input_dir.resolve()
     profiles = (args.profiles_dir or inputs).resolve()
+    if args.profiles_dir is None and not any(
+        starting_profile(inputs, co2, h2).is_file() for co2, h2 in STARTING_STATES
+    ):
+        profiles = BUNDLED_PROFILES
     output = args.output_dir.resolve()
     runtime_inputs = (args.node_input_dir or inputs).resolve()
     node_jobs = args.node_jobs_root.resolve() if args.node_jobs_root else None
@@ -83,9 +95,8 @@ def generate_cases(args):
         if case_dir.exists() or case_dir.is_symlink():
             raise FileExistsError(f"Case directory already exists: {case_dir}")
         runtime_case = node_jobs / f"case_{number}" if node_jobs else case_dir
-        temperature, profile_case = STARTING_STATES[co2, h2]
-        profile_name = f"case{profile_case}_CO2_{co2_label}_SO2_2e0_aero_0.1um_H2_{h2}_scale_1.0"
-        profile = required_file(profiles / profile_name / f"atmosphere_intermediate_{profile_name}.txt")
+        temperature, _ = STARTING_STATES[co2, h2]
+        profile = required_file(starting_profile(profiles, co2, h2))
         # Crane indexes opacity files by the position of the corresponding species.
         species_opacities = {
             "CO2": "",
@@ -156,7 +167,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input-dir", type=Path, required=True, help="Directory containing the AMARS chemistry and opacity inputs")
     parser.add_argument("--output-dir", type=Path, required=True, help="Directory for generated cases")
-    parser.add_argument("--profiles-dir", type=Path, help="Directory containing the six historical starting-profile case directories")
+    parser.add_argument(
+        "--profiles-dir", type=Path,
+        help="Directory containing the six starting-profile case directories. Otherwise use the input directory or the bundled set.",
+    )
     parser.add_argument("--template", type=Path, default=TEMPLATE)
     parser.add_argument("--flux", type=float, action="append", help="Replace the default flux grid in molecules/cm²/s. Repeat for more values.")
     parser.add_argument("--radius-um", type=float, action="append", help="Replace the default 0.1 µm aerosol radius. Repeat for more values.")
